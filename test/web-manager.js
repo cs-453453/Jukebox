@@ -35,7 +35,6 @@ if (process.argv[2] === 'serve') {
         const image = tiles.length && tiles[0].children[0].children[1];
         process.send({
           albums: tiles.map(tile => tile.children[1].text),
-          titleStyle: tiles.length && tiles[0].children[1].style.cssText,
           thumbnail: image && { src: image.src, width: image.width, height: image.height, style: image.style.cssText }
         });
       }
