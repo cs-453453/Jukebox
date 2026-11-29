@@ -168,8 +168,9 @@ module.exports = async function (entry) {
     await readyPage();
     assert.deepStrictEqual(reopened.albums, ['Artist — New']);
     assert.match(reopened.thumbnail.src, /\/Artist\/New\/cover\.jpg$/);
-    assert.strictEqual(reopened.thumbnail.width, 144);
-    assert.strictEqual(reopened.thumbnail.height, 144);
+    assert.strictEqual(reopened.thumbnail.width, 300);
+    assert.strictEqual(reopened.thumbnail.height, 300);
+    assert.match(reopened.thumbnail.style, /object-fit:contain/);
     child.send('selectAlbum');
     assert.strictEqual((await message(child)).trackMenu, 'jukeboxTracks');
     assert.strictEqual((await command('deleteSong', 'Artist/New', { song: 'Renamed.mp3' })).status, 200);
