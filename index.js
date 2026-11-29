@@ -2573,6 +2573,7 @@ exports.PAGE = `<!doctype html>
   .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
   h2 { font-size: 1.2rem; margin: 0; }
   ul { padding: 0; list-style: none; }
+  .album > .actions { margin-top: .75rem; }
   li { border-top: 1px solid #544766; padding: .55rem 0; }
   #status { min-height: 1.5em; }
   .error { color: #ffb4bc; }
@@ -2649,8 +2650,8 @@ function command(data, success) {
   }), 'Saving…', success);
 }
 
-function upload(album, file) {
-  return request('/upload', {
+function upload(route, album, file) {
+  return request(route, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/octet-stream',
@@ -2700,22 +2701,27 @@ function albumCard(album) {
   });
   card.appendChild(songs);
 
-  const uploadRow = element('div', '', 'actions');
+  card.appendChild(uploadControl(album.id, '.mp3,.opus,.ogg,.oga', 'Upload song', '/upload', 'Song uploaded.'));
+  card.appendChild(uploadControl(album.id, '.png,.jpg,.jpeg', 'Upload cover art', '/cover', 'Cover art saved.'));
+  return card;
+}
+
+function uploadControl(album, formats, label, route, success) {
+  const row = element('div', '', 'actions');
   const picker = element('input');
   picker.type = 'file';
-  picker.accept = '.mp3,.opus,.ogg,.oga';
-  picker.setAttribute('aria-label', 'Audio file for ' + album.id);
-  uploadRow.appendChild(picker);
-  uploadRow.appendChild(button('Upload song', () => {
+  picker.accept = formats;
+  picker.setAttribute('aria-label', label + ' for ' + album);
+  row.appendChild(picker);
+  row.appendChild(button(label, () => {
     const file = picker.files[0];
     if (!file) {
-      status('Choose an audio file first.', true);
+      status('Choose a file first.', true);
       return;
     }
-    run(() => upload(album.id, file), 'Uploading ' + file.name + '…', 'Song uploaded.');
+    run(() => upload(route, album, file), 'Uploading ' + file.name + '…', success);
   }));
-  card.appendChild(uploadRow);
-  return card;
+  return row;
 }
 
 function render(albums) {
@@ -2740,6 +2746,7 @@ const MusicFormats_1 = require("../models/MusicFormats");
 const LibraryPage_1 = require("./LibraryPage");
 const PORT = 4827;
 const MAX_UPLOAD = 64 * 1024 * 1024;
+const MAX_COVER = 8 * 1024 * 1024;
 const MAX_COMMAND = 4096;
 function fail(status, message) {
     const error = new Error(message);
@@ -3045,8 +3052,9 @@ class LibraryServer {
                 if (request.url === '/command' && request.headers['content-type'] === 'application/json') {
                     this.readCommand(request, response);
                 }
-                else if (request.url === '/upload' && request.headers['content-type'] === 'application/octet-stream') {
-                    this.upload(request, response);
+                else if ((request.url === '/upload' || request.url === '/cover') &&
+                    request.headers['content-type'] === 'application/octet-stream') {
+                    this.upload(request, response, request.url === '/cover');
                 }
                 else {
                     fail(404, 'Page was not found.');
@@ -3101,8 +3109,8 @@ class LibraryServer {
             }
         });
     }
-    upload(request, response) {
-        const size = this.length(request, MAX_UPLOAD);
+    upload(request, response, cover) {
+        const size = this.length(request, cover ? MAX_COVER : MAX_UPLOAD);
         this.checkRoot();
         if (this.uploadInProgress) {
             fail(409, 'Another upload is in progress.');
@@ -3117,10 +3125,13 @@ class LibraryServer {
             fail(400, 'Invalid upload name.');
         }
         const album = this.albumPath(id);
-        const target = this.path.join(album, audioName(name));
-        this.available(target);
+        const filename = cover ? this.coverName(name) : audioName(name);
+        const target = this.path.join(album, filename);
+        if (!cover) {
+            this.available(target);
+        }
         const temp = this.fs.mkdtempSync(this.path.join(this.root, '.jukebox-upload-'));
-        const file = this.path.join(temp, 'audio');
+        const file = this.path.join(temp, 'upload');
         let fd;
         try {
             fd = this.fs.openSync(file, 'wx+', 0o644);
@@ -3142,7 +3153,9 @@ class LibraryServer {
             this.uploadInProgress = false;
             try {
                 this.fs.closeSync(fd);
-                this.fs.unlinkSync(file);
+                if (this.stat(file)) {
+                    this.fs.unlinkSync(file);
+                }
                 this.fs.rmdirSync(temp);
             }
             catch (error) {
@@ -3180,13 +3193,19 @@ class LibraryServer {
                 return;
             }
             try {
-                if (received !== size || !this.audioHeader(fd, name)) {
-                    fail(415, 'The file does not look like supported audio.');
+                const valid = cover ? this.coverHeader(fd, filename, size) : this.audioHeader(fd, name);
+                if (received !== size || !valid) {
+                    fail(415, cover ? 'Choose a valid PNG or JPEG image.' : 'The file does not look like supported audio.');
                 }
                 this.checkRoot();
                 this.albumPath(id);
-                this.available(target);
-                this.fs.linkSync(file, target);
+                if (cover) {
+                    this.publishCover(album, filename, temp, file);
+                }
+                else {
+                    this.available(target);
+                    this.fs.linkSync(file, target);
+                }
                 this.json(response, 201, this.catalog());
             }
             catch (error) {
@@ -3196,6 +3215,68 @@ class LibraryServer {
                 cleanup();
             }
         });
+    }
+    coverName(value) {
+        const name = segment(value);
+        if (/\.png$/i.test(name)) {
+            return 'cover.png';
+        }
+        if (/\.jpe?g$/i.test(name)) {
+            return 'cover.jpg';
+        }
+        return fail(400, 'Choose a PNG or JPEG cover image.');
+    }
+    coverHeader(fd, name, size) {
+        const head = this.Buffer.alloc(24);
+        if (this.fs.readSync(fd, head, 0, head.length, 0) !== head.length) {
+            return false;
+        }
+        if (name === 'cover.png') {
+            const tail = this.Buffer.alloc(12);
+            return head.toString('hex', 0, 16) === '89504e470d0a1a0a0000000d49484452' &&
+                head.readUInt32BE(16) > 0 && head.readUInt32BE(20) > 0 &&
+                this.fs.readSync(fd, tail, 0, tail.length, size - tail.length) === tail.length &&
+                tail.toString('hex') === '0000000049454e44ae426082';
+        }
+        const tail = this.Buffer.alloc(2);
+        return head.toString('hex', 0, 3) === 'ffd8ff' &&
+            this.fs.readSync(fd, tail, 0, tail.length, size - tail.length) === tail.length &&
+            tail.toString('hex') === 'ffd9';
+    }
+    publishCover(album, filename, temp, file) {
+        const priority = MusicFormats_1.COVER_NAMES.indexOf(filename);
+        const backups = [];
+        const names = this.fs.readdirSync(album);
+        const matching = names.filter(name => MusicFormats_1.COVER_NAMES.indexOf(name.toLowerCase()) === priority);
+        const target = this.path.join(album, matching[0] || filename);
+        const superseded = names.filter(name => {
+            const rank = MusicFormats_1.COVER_NAMES.indexOf(name.toLowerCase());
+            return rank >= 0 && (rank < priority || (rank === priority && name !== matching[0]));
+        });
+        const current = this.stat(target);
+        if (current && !current.isFile()) {
+            fail(409, 'The cover path is not a regular file.');
+        }
+        for (const name of superseded) {
+            const stat = this.stat(this.path.join(album, name));
+            if (!stat || !stat.isFile()) {
+                fail(409, 'The cover path is not a regular file.');
+            }
+        }
+        try {
+            for (const name of superseded) {
+                const source = this.path.join(album, name);
+                const backup = this.path.join(temp, 'previous-' + backups.length);
+                this.fs.renameSync(source, backup);
+                backups.push({ source, backup });
+            }
+            this.fs.renameSync(file, target);
+        }
+        catch (error) {
+            backups.reverse().forEach(item => this.fs.renameSync(item.backup, item.source));
+            throw error;
+        }
+        backups.forEach(item => this.fs.unlinkSync(item.backup));
     }
     audioHeader(fd, name) {
         const buffer = this.Buffer.alloc(10);
