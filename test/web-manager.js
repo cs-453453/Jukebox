@@ -14,7 +14,11 @@ if (process.argv[2] === 'serve') {
       if (ready) {
         ready(change.addView);
         const items = change.addView.config.viewConfig.list;
-        process.send({ albums: items.map(item => item.action.data.albumId), icons: items.map(item => item.iconSrc) });
+        process.send({
+          albums: items.map(item => item.action.data.albumId),
+          icons: items.map(item => item.iconSrc),
+          covers: skill.albums.map(album => album.coverUrl)
+        });
       }
     }
   };
@@ -33,11 +37,6 @@ if (process.argv[2] === 'serve') {
   global.document = { createElement: element, createElementNS: element, getElementById: element, body: element() };
   global.Audio = function () { this.addEventListener = () => {}; };
 
-  global.Image = class {
-    set src (value) { this.onerror(); }
-  };
-  global.Blob = function () {};
-  global.URL = { createObjectURL: () => 'blob:test', revokeObjectURL () {} };
   global.window = { require };
   const Skill = require('../index');
   const skill = new Skill();

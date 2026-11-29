@@ -8,7 +8,7 @@ An unofficial skill that brings Jukebox back to 5x1 BEam.
 2. On a computer or phone on the same private network, open `http://<Jibo’s IPv4 address>:4827/`. Use the numeric IPv4 address shown in your router’s connected devices.
 3. Create, rename, or delete albums and rename, delete, or upload songs. Use `Artist/Album` for a nested album. Upload one MP3, Opus, OGG, or OGA file at a time, up to 64 MiB each.
 4. Use **Upload cover art** to add or replace an album’s image with a PNG or JPEG up to 8 MiB.
-5. Close and reopen Jukebox to refresh its touchscreen menus. Closing the skill also stops the web manager.
+5. Close and reopen Jukebox to load the new library and covers. Cover art appears on the now-playing screen. Closing the skill also stops the web manager.
 
 The page uses plain HTTP and anyone who can reach it on the private network can edit the library. Use it on a trusted LAN and keep port 4827 out of router port forwarding and reverse proxies. The server checks the numeric host, blocks cross-origin browser requests, and keeps file operations inside the current music library.
 

@@ -3,8 +3,8 @@ import { Album } from '../models/MusicLibrary';
 
 /** Main-menu Jukebox tile colors. */
 const COLORS: [string, string] = ['0x8A2BE2', '0x3B1266'];
+// Older Jibo MenuView renderers expect a packaged icon. Local art is shown in PlayerOverlay.
 const DEFAULT_ICON = 'jibo://resources/actionIcons/play.png';
-const NOW_PLAYING_ICON = 'jibo://resources/actionIcons/play.png';
 
 export type AlbumPressHandler = (albumId: string) => void;
 export type TrackPressHandler = (albumId: string, trackIndex: number) => void;
@@ -33,7 +33,7 @@ export default class JukeboxMenus {
       list.push({
         id: 'album_' + i,
         label: album.title,
-        iconSrc: album.iconUrl || album.coverUrl || DEFAULT_ICON,
+        iconSrc: DEFAULT_ICON,
         action: {
           type: 'event',
           data: {
@@ -90,7 +90,7 @@ export default class JukeboxMenus {
       list.push({
         id: 'nowPlaying',
         label: 'Now playing',
-        iconSrc: NOW_PLAYING_ICON,
+        iconSrc: DEFAULT_ICON,
         colors: ['0xe8723a', '0x8a3a12'],
         action: {
           type: 'event',
@@ -107,7 +107,7 @@ export default class JukeboxMenus {
       list.push({
         id: 'track_' + i,
         label: track.title,
-        iconSrc: album.iconUrl || album.coverUrl || DEFAULT_ICON,
+        iconSrc: DEFAULT_ICON,
         action: {
           type: 'event',
           data: {

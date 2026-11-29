@@ -73,7 +73,6 @@ const jibo = require("jibo");
 const AudioSupport_1 = require("./audio/AudioSupport");
 const LibraryServer_1 = require("./web/LibraryServer");
 const MusicLibrary_1 = require("./models/MusicLibrary");
-const CoverThumbs_1 = require("./views/CoverThumbs");
 const JukeboxMenus_1 = require("./views/JukeboxMenus");
 const PlayerOverlay_1 = require("./views/PlayerOverlay");
 const StatusOverlay_1 = require("./views/StatusOverlay");
@@ -125,7 +124,7 @@ class JukeboxSkill extends be_framework_1.BeSkill {
         setTimeout(() => {
             try {
                 if (generation === self.openGeneration) {
-                    self.finishOpen(generation);
+                    self.finishOpen();
                 }
             }
             finally {
@@ -134,7 +133,7 @@ class JukeboxSkill extends be_framework_1.BeSkill {
             }
         }, 50);
     }
-    finishOpen(generation) {
+    finishOpen() {
         try {
             if (this.status) {
                 this.status.setLoading('Loading Jukebox...\nScanning music folder...');
@@ -159,69 +158,13 @@ class JukeboxSkill extends be_framework_1.BeSkill {
                 return;
             }
             this.albums = scan.albums || [];
+            this.menus = new JukeboxMenus_1.default();
+            this.player = new PlayerOverlay_1.default();
+            this.showAlbumMenu();
             if (this.status) {
-                this.status.setLoading(this.albums.length
-                    ? ('Found ' + this.albums.length + ' album(s).\nPreparing covers...')
-                    : 'No albums found yet.\nOpening menu...');
+                this.status.dismiss();
+                this.status = null;
             }
-            const self = this;
-            CoverThumbs_1.default.prepare(this.albums).then(() => {
-                if (generation !== self.openGeneration) {
-                    return;
-                }
-                if (self.status) {
-                    self.status.setLoading(self.albums.length
-                        ? ('Found ' + self.albums.length + ' album(s).\nOpening menu...')
-                        : 'No albums found yet.\nOpening menu...');
-                }
-                setTimeout(() => {
-                    if (generation !== self.openGeneration) {
-                        return;
-                    }
-                    try {
-                        self.menus = new JukeboxMenus_1.default();
-                        self.player = new PlayerOverlay_1.default();
-                        if (self.status) {
-                            self.status.dismiss();
-                            self.status = null;
-                        }
-                        self.showAlbumMenu();
-                    }
-                    catch (err) {
-                        console.error('[jukebox] UI failed to start:', err);
-                        if (self.status) {
-                            self.status.showError('Player UI failed to start.', (scan.detail ? scan.detail + '\n\n' : '') +
-                                (err && err.stack ? err.stack : String(err)));
-                        }
-                        else {
-                            try {
-                                self.status = StatusOverlay_1.default.show('Player UI failed to start.');
-                                self.status.showError('Player UI failed to start.', err && err.stack ? err.stack : String(err));
-                            }
-                            catch (e2) { }
-                        }
-                    }
-                }, 0);
-            }).catch((err) => {
-                console.warn('[jukebox] cover thumbs failed, opening with full covers', err);
-                setTimeout(() => {
-                    if (generation !== self.openGeneration) {
-                        return;
-                    }
-                    try {
-                        self.menus = new JukeboxMenus_1.default();
-                        self.player = new PlayerOverlay_1.default();
-                        if (self.status) {
-                            self.status.dismiss();
-                            self.status = null;
-                        }
-                        self.showAlbumMenu();
-                    }
-                    catch (e2) {
-                        console.error('[jukebox] UI failed to start:', e2);
-                    }
-                }, 0);
-            });
         }
         catch (err) {
             console.error('[jukebox] open failed:', err);
@@ -397,7 +340,7 @@ class JukeboxSkill extends be_framework_1.BeSkill {
 }
 module.exports = JukeboxSkill;
 
-},{"./audio/AudioSupport":1,"./models/MusicLibrary":5,"./views/CoverThumbs":6,"./views/JukeboxMenus":7,"./views/PlayerOverlay":8,"./views/StatusOverlay":9,"./web/LibraryServer":11,"@be/be-framework":"@be/be-framework","jibo":"jibo"}],3:[function(require,module,exports){
+},{"./audio/AudioSupport":1,"./models/MusicLibrary":5,"./views/JukeboxMenus":6,"./views/PlayerOverlay":7,"./views/StatusOverlay":8,"./web/LibraryServer":10,"@be/be-framework":"@be/be-framework","jibo":"jibo"}],3:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const CLIENT = 'BEast-Jukebox/0.1.0 (https://github.com/zane/BEast-Skills)';
@@ -1140,210 +1083,11 @@ class MusicLibrary {
 exports.default = MusicLibrary;
 
 },{"../audio/AudioSupport":1,"./MusicFormats":4,"jibo":"jibo"}],6:[function(require,module,exports){
-(function (Buffer){(function (){
-"use strict";
-Object.defineProperty(exports, "__esModule", { value: true });
-const AudioSupport_1 = require("../audio/AudioSupport");
-const THUMB_SIZE = 300;
-const THUMB_DIR_CANDIDATES = [
-    '/opt/tmp/jukebox-thumbs',
-    '/tmp/jukebox-thumbs'
-];
-class CoverThumbs {
-    static prepare(albums) {
-        if (!albums || !albums.length) {
-            return Promise.resolve();
-        }
-        const thumbDir = CoverThumbs.ensureThumbDir();
-        const jobs = [];
-        for (let i = 0; i < albums.length; i++) {
-            jobs.push(CoverThumbs.prepareOne(albums[i], thumbDir));
-        }
-        return Promise.all(jobs).then(() => undefined);
-    }
-    static prepareOne(album, thumbDir) {
-        if (!album || (!album.coverPath && !album.coverUrl)) {
-            album.iconUrl = null;
-            return Promise.resolve();
-        }
-        return CoverThumbs.resizeToFile(album, thumbDir)
-            .then((url) => {
-            album.iconUrl = url || album.coverUrl || null;
-        })
-            .catch((err) => {
-            console.warn('[jukebox] thumb failed for', album.id, err);
-            album.iconUrl = album.coverUrl || null;
-        });
-    }
-    static resizeToFile(album, thumbDir) {
-        return new Promise((resolve, reject) => {
-            const req = AudioSupport_1.getNodeRequire();
-            if (!req || !thumbDir) {
-                resolve(album.coverUrl);
-                return;
-            }
-            let fs;
-            let path;
-            try {
-                fs = req('fs');
-                path = req('path');
-            }
-            catch (err) {
-                reject(err);
-                return;
-            }
-            const safe = CoverThumbs.safeFileName(album.id);
-            const outPath = path.join(thumbDir, safe + '-' + THUMB_SIZE + '.jpg');
-            try {
-                if (album.coverPath && fs.existsSync(outPath) && fs.existsSync(album.coverPath)) {
-                    const coverStat = fs.statSync(album.coverPath);
-                    const thumbStat = fs.statSync(outPath);
-                    if (thumbStat.mtimeMs >= coverStat.mtimeMs && thumbStat.size > 0) {
-                        resolve(CoverThumbs.pathToFileUrl(outPath));
-                        return;
-                    }
-                }
-            }
-            catch (e) { }
-            const img = new Image();
-            let objectUrl = null;
-            const cleanup = () => {
-                if (objectUrl) {
-                    try {
-                        URL.revokeObjectURL(objectUrl);
-                    }
-                    catch (e) { }
-                    objectUrl = null;
-                }
-            };
-            img.onload = () => {
-                try {
-                    const canvas = document.createElement('canvas');
-                    canvas.width = THUMB_SIZE;
-                    canvas.height = THUMB_SIZE;
-                    const ctx = canvas.getContext('2d');
-                    if (!ctx) {
-                        cleanup();
-                        resolve(album.coverUrl);
-                        return;
-                    }
-                    const sw = img.naturalWidth || img.width;
-                    const sh = img.naturalHeight || img.height;
-                    const side = Math.min(sw, sh);
-                    const sx = Math.max(0, (sw - side) / 2);
-                    const sy = Math.max(0, (sh - side) / 2);
-                    ctx.fillStyle = '#1a0f28';
-                    ctx.fillRect(0, 0, THUMB_SIZE, THUMB_SIZE);
-                    ctx.drawImage(img, sx, sy, side, side, 0, 0, THUMB_SIZE, THUMB_SIZE);
-                    const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
-                    const base64 = dataUrl.replace(/^data:image\/jpeg;base64,/, '');
-                    const buf = Buffer.from(base64, 'base64');
-                    fs.writeFileSync(outPath, buf);
-                    cleanup();
-                    resolve(CoverThumbs.pathToFileUrl(outPath));
-                }
-                catch (err) {
-                    cleanup();
-                    reject(err);
-                }
-            };
-            img.onerror = () => {
-                cleanup();
-                resolve(album.coverUrl);
-            };
-            try {
-                if (album.coverPath && fs.existsSync(album.coverPath)) {
-                    const raw = fs.readFileSync(album.coverPath);
-                    const mime = CoverThumbs.mimeForPath(album.coverPath);
-                    const blob = new Blob([raw], { type: mime });
-                    objectUrl = URL.createObjectURL(blob);
-                    img.src = objectUrl;
-                    return;
-                }
-            }
-            catch (err) {
-                console.warn('[jukebox] could not read cover for thumb', album.id, err);
-            }
-            if (album.coverUrl) {
-                img.src = album.coverUrl;
-            }
-            else {
-                resolve(null);
-            }
-        });
-    }
-    static ensureThumbDir() {
-        const req = AudioSupport_1.getNodeRequire();
-        if (!req) {
-            return null;
-        }
-        let fs;
-        try {
-            fs = req('fs');
-        }
-        catch (e) {
-            return null;
-        }
-        for (let i = 0; i < THUMB_DIR_CANDIDATES.length; i++) {
-            const dir = THUMB_DIR_CANDIDATES[i];
-            try {
-                if (!fs.existsSync(dir)) {
-                    try {
-                        fs.mkdirSync(dir, { recursive: true });
-                    }
-                    catch (e1) {
-                        fs.mkdirSync(dir);
-                    }
-                }
-                if (fs.existsSync(dir)) {
-                    return dir;
-                }
-            }
-            catch (e) { }
-        }
-        return null;
-    }
-    static safeFileName(id) {
-        return String(id || 'album')
-            .replace(/[^a-zA-Z0-9._-]+/g, '_')
-            .replace(/^_+|_+$/g, '')
-            .substring(0, 80) || 'album';
-    }
-    static mimeForPath(p) {
-        const lower = String(p).toLowerCase();
-        if (lower.indexOf('.png') >= 0) {
-            return 'image/png';
-        }
-        if (lower.indexOf('.jpeg') >= 0 || lower.indexOf('.jpg') >= 0) {
-            return 'image/jpeg';
-        }
-        if (lower.indexOf('.webp') >= 0) {
-            return 'image/webp';
-        }
-        return 'application/octet-stream';
-    }
-    static pathToFileUrl(absPath) {
-        const parts = String(absPath).split('/');
-        const encoded = parts.map((p, i) => {
-            if (i === 0 && p === '') {
-                return '';
-            }
-            return encodeURIComponent(p);
-        }).join('/');
-        return 'file://' + encoded;
-    }
-}
-exports.default = CoverThumbs;
-
-}).call(this)}).call(this,require("buffer").Buffer)
-
-},{"../audio/AudioSupport":1,"buffer":"buffer"}],7:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const jibo = require("jibo");
 const COLORS = ['0x8A2BE2', '0x3B1266'];
 const DEFAULT_ICON = 'jibo://resources/actionIcons/play.png';
-const NOW_PLAYING_ICON = 'jibo://resources/actionIcons/play.png';
 class JukeboxMenus {
     constructor() {
         this.albumView = null;
@@ -1362,7 +1106,7 @@ class JukeboxMenus {
             list.push({
                 id: 'album_' + i,
                 label: album.title,
-                iconSrc: album.iconUrl || album.coverUrl || DEFAULT_ICON,
+                iconSrc: DEFAULT_ICON,
                 action: {
                     type: 'event',
                     data: {
@@ -1416,7 +1160,7 @@ class JukeboxMenus {
             list.push({
                 id: 'nowPlaying',
                 label: 'Now playing',
-                iconSrc: NOW_PLAYING_ICON,
+                iconSrc: DEFAULT_ICON,
                 colors: ['0xe8723a', '0x8a3a12'],
                 action: {
                     type: 'event',
@@ -1432,7 +1176,7 @@ class JukeboxMenus {
             list.push({
                 id: 'track_' + i,
                 label: track.title,
-                iconSrc: album.iconUrl || album.coverUrl || DEFAULT_ICON,
+                iconSrc: DEFAULT_ICON,
                 action: {
                     type: 'event',
                     data: {
@@ -1588,7 +1332,7 @@ class JukeboxMenus {
 }
 exports.default = JukeboxMenus;
 
-},{"jibo":"jibo"}],8:[function(require,module,exports){
+},{"jibo":"jibo"}],7:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const AudioSupport_1 = require("../audio/AudioSupport");
@@ -2432,7 +2176,7 @@ class PlayerOverlay {
 }
 exports.default = PlayerOverlay;
 
-},{"../audio/AudioSupport":1,"../lyrics/LyricsService":3}],9:[function(require,module,exports){
+},{"../audio/AudioSupport":1,"../lyrics/LyricsService":3}],8:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 class StatusOverlay {
@@ -2549,7 +2293,7 @@ class StatusOverlay {
 }
 exports.default = StatusOverlay;
 
-},{}],10:[function(require,module,exports){
+},{}],9:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SCRIPT = exports.PAGE = void 0;
@@ -2739,7 +2483,7 @@ document.getElementById('create').addEventListener('submit', event => {
 run(() => request('/library'), 'Loading library…', '');
 `;
 
-},{}],11:[function(require,module,exports){
+},{}],10:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const MusicFormats_1 = require("../models/MusicFormats");
@@ -3291,7 +3035,7 @@ class LibraryServer {
 }
 exports.default = LibraryServer;
 
-},{"../models/MusicFormats":4,"./LibraryPage":10}]},{},[2])(2)
+},{"../models/MusicFormats":4,"./LibraryPage":9}]},{},[2])(2)
 });
 
 //# sourceMappingURL=index.js.map

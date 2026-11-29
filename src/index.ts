@@ -6,7 +6,6 @@ import jibo = require('jibo');
 import { getNodeRequire } from './audio/AudioSupport';
 import LibraryServer from './web/LibraryServer';
 import MusicLibrary, { Album } from './models/MusicLibrary';
-import CoverThumbs from './views/CoverThumbs';
 import JukeboxMenus from './views/JukeboxMenus';
 import PlayerOverlay from './views/PlayerOverlay';
 import StatusOverlay from './views/StatusOverlay';
@@ -73,7 +72,7 @@ class JukeboxSkill extends BeSkill {
 
     setTimeout(() => {
       try {
-        if (generation === self.openGeneration) { self.finishOpen(generation); }
+        if (generation === self.openGeneration) { self.finishOpen(); }
       } finally {
         finished = true;
         clearTimeout(watchdog);
@@ -81,7 +80,7 @@ class JukeboxSkill extends BeSkill {
     }, 50);
   }
 
-  private finishOpen (generation: number): void {
+  private finishOpen (): void {
     try {
       if (this.status) {
         this.status.setLoading('Loading Jukebox...\nScanning music folder...');
@@ -108,70 +107,13 @@ class JukeboxSkill extends BeSkill {
 
       this.albums = scan.albums || [];
 
+      this.menus = new JukeboxMenus();
+      this.player = new PlayerOverlay();
+      this.showAlbumMenu();
       if (this.status) {
-        this.status.setLoading(
-          this.albums.length
-            ? ('Found ' + this.albums.length + ' album(s).\nPreparing covers...')
-            : 'No albums found yet.\nOpening menu...'
-        );
+        this.status.dismiss();
+        this.status = null;
       }
-
-      const self = this;
-      CoverThumbs.prepare(this.albums).then(() => {
-        if (generation !== self.openGeneration) { return; }
-        if (self.status) {
-          self.status.setLoading(
-            self.albums.length
-              ? ('Found ' + self.albums.length + ' album(s).\nOpening menu...')
-              : 'No albums found yet.\nOpening menu...'
-          );
-        }
-        setTimeout(() => {
-          if (generation !== self.openGeneration) { return; }
-          try {
-            self.menus = new JukeboxMenus();
-            self.player = new PlayerOverlay();
-            if (self.status) {
-              self.status.dismiss();
-              self.status = null;
-            }
-            self.showAlbumMenu();
-          } catch (err) {
-            console.error('[jukebox] UI failed to start:', err);
-            if (self.status) {
-              self.status.showError(
-                'Player UI failed to start.',
-                (scan.detail ? scan.detail + '\n\n' : '') +
-                  (err && err.stack ? err.stack : String(err))
-              );
-            } else {
-              try {
-                self.status = StatusOverlay.show('Player UI failed to start.');
-                self.status.showError(
-                  'Player UI failed to start.',
-                  err && err.stack ? err.stack : String(err)
-                );
-              } catch (e2) { /* no-op */ }
-            }
-          }
-        }, 0);
-      }).catch((err) => {
-        console.warn('[jukebox] cover thumbs failed, opening with full covers', err);
-        setTimeout(() => {
-          if (generation !== self.openGeneration) { return; }
-          try {
-            self.menus = new JukeboxMenus();
-            self.player = new PlayerOverlay();
-            if (self.status) {
-              self.status.dismiss();
-              self.status = null;
-            }
-            self.showAlbumMenu();
-          } catch (e2) {
-            console.error('[jukebox] UI failed to start:', e2);
-          }
-        }, 0);
-      });
     } catch (err) {
       console.error('[jukebox] open failed:', err);
       if (this.status) {
