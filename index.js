@@ -1130,10 +1130,11 @@ class JukeboxMenus {
             const start = page * pageSize;
             albums.slice(start, start + pageSize).forEach(album => {
                 const tile = this.albumButton('', () => onPress(album.id));
-                tile.style.cssText += 'width:28%;height:405px;overflow:hidden;';
+                tile.style.cssText += 'position:relative;width:28%;height:405px;overflow:hidden;';
                 const art = document.createElement('span');
-                art.style.cssText = 'display:block;position:relative;width:' + COVER_SIZE + 'px;height:' + COVER_SIZE + 'px;' +
-                    'max-width:100%;overflow:hidden;margin:0 auto 16px;background:#39244e;line-height:' + COVER_SIZE + 'px;';
+                art.style.cssText = 'display:block;position:absolute;top:12px;left:50%;transform:translateX(-50%);' +
+                    'width:' + COVER_SIZE + 'px;height:' + COVER_SIZE + 'px;max-width:calc(100% - 24px);' +
+                    'overflow:hidden;background:#39244e;line-height:' + COVER_SIZE + 'px;';
                 const placeholder = document.createElement('span');
                 placeholder.textContent = '♫';
                 placeholder.setAttribute('aria-hidden', 'true');
@@ -1152,7 +1153,9 @@ class JukeboxMenus {
                 tile.appendChild(art);
                 const label = document.createElement('span');
                 label.textContent = album.title;
-                label.style.cssText = 'display:block;max-height:3.6em;overflow:hidden;word-wrap:break-word;';
+                label.style.cssText = 'position:absolute;top:' + (COVER_SIZE + 24) + 'px;left:12px;right:12px;' +
+                    'height:60px;line-height:30px;overflow:hidden;word-wrap:break-word;color:#fff;';
+                tile.setAttribute('aria-label', album.title);
                 tile.appendChild(label);
                 row.appendChild(tile);
             });

@@ -167,6 +167,7 @@ module.exports = async function (entry) {
     const reopened = await message(child);
     await readyPage();
     assert.deepStrictEqual(reopened.albums, ['Artist — New']);
+    assert.match(reopened.titleStyle, /top:324px;.*height:60px;line-height:30px/);
     assert.match(reopened.thumbnail.src, /\/Artist\/New\/cover\.jpg$/);
     assert.strictEqual(reopened.thumbnail.width, 300);
     assert.strictEqual(reopened.thumbnail.height, 300);
