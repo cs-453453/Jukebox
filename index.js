@@ -2,6 +2,7 @@
 (function (global){(function (){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.fileToBlobUrl = exports.mimeForFormat = exports.getNodeRequire = void 0;
 function getNodeRequire() {
     const candidates = [];
     try {
@@ -69,6 +70,8 @@ exports.fileToBlobUrl = fileToBlobUrl;
 Object.defineProperty(exports, "__esModule", { value: true });
 const be_framework_1 = require("@be/be-framework");
 const jibo = require("jibo");
+const AudioSupport_1 = require("./audio/AudioSupport");
+const LibraryServer_1 = require("./web/LibraryServer");
 const MusicLibrary_1 = require("./models/MusicLibrary");
 const CoverThumbs_1 = require("./views/CoverThumbs");
 const JukeboxMenus_1 = require("./views/JukeboxMenus");
@@ -77,6 +80,8 @@ const StatusOverlay_1 = require("./views/StatusOverlay");
 class JukeboxSkill extends be_framework_1.BeSkill {
     constructor(assetPack) {
         super(assetPack);
+        this.libraryServer = null;
+        this.openGeneration = 0;
         this.albums = [];
         this.currentAlbum = null;
         this.menus = null;
@@ -97,6 +102,7 @@ class JukeboxSkill extends be_framework_1.BeSkill {
         done();
     }
     open(result) {
+        const generation = ++this.openGeneration;
         this.exiting = false;
         this.screen = 'loading';
         this.subscribeSwipeDown();
@@ -118,7 +124,9 @@ class JukeboxSkill extends be_framework_1.BeSkill {
         }, 12000);
         setTimeout(() => {
             try {
-                self.finishOpen();
+                if (generation === self.openGeneration) {
+                    self.finishOpen(generation);
+                }
             }
             finally {
                 finished = true;
@@ -126,13 +134,24 @@ class JukeboxSkill extends be_framework_1.BeSkill {
             }
         }, 50);
     }
-    finishOpen() {
+    finishOpen(generation) {
         try {
             if (this.status) {
                 this.status.setLoading('Loading Jukebox...\nScanning music folder...');
             }
             const scan = MusicLibrary_1.default.scan(this.assetPack);
             console.log('[jukebox] scan result:\n' + (scan.detail || '(no detail)'));
+            if (scan.dir && !this.libraryServer) {
+                try {
+                    const req = AudioSupport_1.getNodeRequire();
+                    if (req) {
+                        this.libraryServer = new LibraryServer_1.default(req, scan.dir);
+                    }
+                }
+                catch (err) {
+                    console.warn('[jukebox] could not start web manager:', err);
+                }
+            }
             if (scan.error) {
                 if (this.status) {
                     this.status.showError(scan.error, scan.detail);
@@ -147,12 +166,18 @@ class JukeboxSkill extends be_framework_1.BeSkill {
             }
             const self = this;
             CoverThumbs_1.default.prepare(this.albums).then(() => {
+                if (generation !== self.openGeneration) {
+                    return;
+                }
                 if (self.status) {
                     self.status.setLoading(self.albums.length
                         ? ('Found ' + self.albums.length + ' album(s).\nOpening menu...')
                         : 'No albums found yet.\nOpening menu...');
                 }
                 setTimeout(() => {
+                    if (generation !== self.openGeneration) {
+                        return;
+                    }
                     try {
                         self.menus = new JukeboxMenus_1.default();
                         self.player = new PlayerOverlay_1.default();
@@ -180,6 +205,9 @@ class JukeboxSkill extends be_framework_1.BeSkill {
             }).catch((err) => {
                 console.warn('[jukebox] cover thumbs failed, opening with full covers', err);
                 setTimeout(() => {
+                    if (generation !== self.openGeneration) {
+                        return;
+                    }
                     try {
                         self.menus = new JukeboxMenus_1.default();
                         self.player = new PlayerOverlay_1.default();
@@ -273,6 +301,11 @@ class JukeboxSkill extends be_framework_1.BeSkill {
         return null;
     }
     close(done) {
+        this.openGeneration++;
+        if (this.libraryServer) {
+            this.libraryServer.close();
+            this.libraryServer = null;
+        }
         this.unsubscribeSwipeDown();
         if (this.player) {
             try {
@@ -364,7 +397,7 @@ class JukeboxSkill extends be_framework_1.BeSkill {
 }
 module.exports = JukeboxSkill;
 
-},{"./models/MusicLibrary":4,"./views/CoverThumbs":5,"./views/JukeboxMenus":6,"./views/PlayerOverlay":7,"./views/StatusOverlay":8,"@be/be-framework":undefined,"jibo":undefined}],3:[function(require,module,exports){
+},{"./audio/AudioSupport":1,"./models/MusicLibrary":5,"./views/CoverThumbs":6,"./views/JukeboxMenus":7,"./views/PlayerOverlay":8,"./views/StatusOverlay":9,"./web/LibraryServer":11,"@be/be-framework":"@be/be-framework","jibo":"jibo"}],3:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const CLIENT = 'BEast-Jukebox/0.1.0 (https://github.com/zane/BEast-Skills)';
@@ -588,10 +621,18 @@ exports.default = LyricsService;
 },{}],4:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.WEB_MANAGED_MARKER = exports.ROBOT_MUSIC_DIR = exports.COVER_NAMES = exports.AUDIO_EXT = void 0;
+exports.AUDIO_EXT = /\.(mp3|opus|ogg|oga)$/i;
+exports.COVER_NAMES = ['cover.png', 'cover.jpg', 'cover.jpeg', 'folder.png', 'folder.jpg'];
+exports.ROBOT_MUSIC_DIR = '/opt/jibo/Knowledge/jukebox/music';
+exports.WEB_MANAGED_MARKER = '.jukebox-web-managed';
+
+},{}],5:[function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
 const jibo = require("jibo");
 const AudioSupport_1 = require("../audio/AudioSupport");
-const AUDIO_EXT = /\.(mp3|opus|ogg|oga)$/i;
-const COVER_NAMES = ['cover.png', 'cover.jpg', 'cover.jpeg', 'folder.png', 'folder.jpg'];
+const MusicFormats_1 = require("./MusicFormats");
 class MusicLibrary {
     static scan(assetPack) {
         try {
@@ -640,7 +681,7 @@ class MusicLibrary {
             }
             const albums = [];
             const skipped = [];
-            const seenIds = {};
+            const seenIds = Object.create(null);
             const addAlbum = (album) => {
                 if (!album || !album.tracks.length) {
                     return false;
@@ -657,26 +698,23 @@ class MusicLibrary {
                 if (name.charAt(0) === '.') {
                     continue;
                 }
-                if (name === 'README.md') {
-                    continue;
-                }
                 const albumPath = path.join(dir, name);
                 let stat;
                 try {
-                    stat = fs.statSync(albumPath);
+                    stat = fs.lstatSync(albumPath);
                 }
                 catch (e) {
                     continue;
                 }
                 if (!stat || !stat.isDirectory()) {
-                    skipped.push(name + ' (not a folder — albums must be folders)');
+                    if (name !== 'README.md') {
+                        skipped.push(name + ' (not a folder — albums must be folders)');
+                    }
                     continue;
                 }
                 try {
                     const album = MusicLibrary.scanAlbum(name, MusicLibrary.prettifyFolder(name), '', albumPath, assetPack, fs, path);
-                    if (addAlbum(album)) {
-                        continue;
-                    }
+                    const found = addAlbum(album);
                     const kids = fs.readdirSync(albumPath);
                     let nestedFound = 0;
                     for (let k = 0; k < kids.length; k++) {
@@ -687,7 +725,7 @@ class MusicLibrary {
                         const kidPath = path.join(albumPath, kid);
                         let kidStat;
                         try {
-                            kidStat = fs.statSync(kidPath);
+                            kidStat = fs.lstatSync(kidPath);
                         }
                         catch (e) {
                             continue;
@@ -701,7 +739,7 @@ class MusicLibrary {
                             nestedFound++;
                         }
                     }
-                    if (!nestedFound) {
+                    if (!found && !nestedFound) {
                         const sample = kids.filter((f) => f.charAt(0) !== '.').slice(0, 8);
                         skipped.push(name + ' (no .mp3/.opus/.ogg inside' +
                             (sample.length ? '; saw: ' + sample.join(', ') : '') + ')');
@@ -754,9 +792,17 @@ class MusicLibrary {
         const files = fs.readdirSync(albumPath);
         const tracks = [];
         let coverFile = null;
-        const lowerFiles = files.map((f) => ({ raw: f, lower: f.toLowerCase() }));
-        for (let c = 0; c < COVER_NAMES.length && !coverFile; c++) {
-            const want = COVER_NAMES[c];
+        const regularFiles = files.filter((file) => {
+            try {
+                return fs.lstatSync(path.join(albumPath, file)).isFile();
+            }
+            catch (err) {
+                return false;
+            }
+        });
+        const lowerFiles = regularFiles.map((f) => ({ raw: f, lower: f.toLowerCase() }));
+        for (let c = 0; c < MusicFormats_1.COVER_NAMES.length && !coverFile; c++) {
+            const want = MusicFormats_1.COVER_NAMES[c];
             for (let f = 0; f < lowerFiles.length; f++) {
                 if (lowerFiles[f].lower === want) {
                     coverFile = lowerFiles[f].raw;
@@ -764,8 +810,8 @@ class MusicLibrary {
                 }
             }
         }
-        const audioFiles = files
-            .filter((name) => AUDIO_EXT.test(name))
+        const audioFiles = regularFiles
+            .filter((name) => MusicFormats_1.AUDIO_EXT.test(name))
             .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
         const relDir = id;
         for (let i = 0; i < audioFiles.length; i++) {
@@ -806,15 +852,16 @@ class MusicLibrary {
         }
         const fs = nodeRequire('fs');
         const path = nodeRequire('path');
-        const CANONICAL = '/opt/jibo/Knowledge/jukebox/music';
+        const CANONICAL = MusicFormats_1.ROBOT_MUSIC_DIR;
         const ROBOT_SKILLS = '/opt/jibo/Jibo/Skills';
-        let onRobot = false;
-        try {
-            onRobot = fs.existsSync(ROBOT_SKILLS) && fs.statSync(ROBOT_SKILLS).isDirectory();
-        }
-        catch (e) {
-            onRobot = false;
-        }
+        const onRobot = (() => {
+            try {
+                return fs.existsSync(ROBOT_SKILLS) && fs.statSync(ROBOT_SKILLS).isDirectory();
+            }
+            catch (e) {
+                return false;
+            }
+        })();
         const candidates = [
             CANONICAL,
             '/opt/jibo/Jibo/Skills/@be/Skills/Jukebox/Music',
@@ -835,6 +882,9 @@ class MusicLibrary {
         }
         catch (e) { }
         if (onRobot) {
+            if (fs.existsSync(path.join(CANONICAL, MusicFormats_1.WEB_MANAGED_MARKER))) {
+                return CANONICAL;
+            }
             MusicLibrary.migrateMusicToKnowledge(fs, path, CANONICAL, candidates);
         }
         for (let i = 0; i < candidates.length; i++) {
@@ -906,17 +956,20 @@ class MusicLibrary {
     }
     static copyDirRecursive(fs, path, src, dest) {
         MusicLibrary.ensureDir(fs, path, dest);
+        if (!fs.lstatSync(dest).isDirectory()) {
+            throw new Error('Invalid migration destination');
+        }
         const entries = fs.readdirSync(src);
         for (let i = 0; i < entries.length; i++) {
             const name = entries[i];
             const from = path.join(src, name);
             const to = path.join(dest, name);
-            const st = fs.statSync(from);
+            const st = fs.lstatSync(from);
             if (st.isDirectory()) {
                 MusicLibrary.copyDirRecursive(fs, path, from, to);
             }
-            else {
-                fs.writeFileSync(to, fs.readFileSync(from));
+            else if (st.isFile()) {
+                fs.writeFileSync(to, fs.readFileSync(from), { flag: 'wx' });
             }
         }
     }
@@ -925,7 +978,7 @@ class MusicLibrary {
             return false;
         }
         try {
-            if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+            if (!fs.existsSync(dir) || !fs.lstatSync(dir).isDirectory()) {
                 return false;
             }
         }
@@ -939,24 +992,17 @@ class MusicLibrary {
         catch (e) {
             return false;
         }
-        const audioRe = /\.(mp3|opus|ogg|oga)$/i;
         for (let i = 0; i < entries.length; i++) {
             const name = entries[i];
-            if (!name || name.charAt(0) === '.' || name === 'README.md') {
+            if (!name || name.charAt(0) === '.') {
                 continue;
             }
             const full = path.join(dir, name);
             let st;
             try {
-                st = fs.statSync(full);
+                st = fs.lstatSync(full);
             }
             catch (e) {
-                continue;
-            }
-            if (st.isFile()) {
-                if (audioRe.test(name)) {
-                    return true;
-                }
                 continue;
             }
             if (!st.isDirectory()) {
@@ -974,17 +1020,18 @@ class MusicLibrary {
                 if (!kid || kid.charAt(0) === '.') {
                     continue;
                 }
-                if (audioRe.test(kid)) {
-                    return true;
-                }
                 const nested = path.join(full, kid);
                 try {
-                    if (!fs.statSync(nested).isDirectory()) {
+                    const stat = fs.lstatSync(nested);
+                    if (stat.isFile() && MusicFormats_1.AUDIO_EXT.test(kid)) {
+                        return true;
+                    }
+                    if (!stat.isDirectory()) {
                         continue;
                     }
                     const grand = fs.readdirSync(nested);
                     for (let g = 0; g < grand.length; g++) {
-                        if (audioRe.test(grand[g])) {
+                        if (MusicFormats_1.AUDIO_EXT.test(grand[g]) && fs.lstatSync(path.join(nested, grand[g])).isFile()) {
                             return true;
                         }
                     }
@@ -1092,7 +1139,7 @@ class MusicLibrary {
 }
 exports.default = MusicLibrary;
 
-},{"../audio/AudioSupport":1,"jibo":undefined}],5:[function(require,module,exports){
+},{"../audio/AudioSupport":1,"./MusicFormats":4,"jibo":"jibo"}],6:[function(require,module,exports){
 (function (Buffer){(function (){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1290,7 +1337,7 @@ exports.default = CoverThumbs;
 
 }).call(this)}).call(this,require("buffer").Buffer)
 
-},{"../audio/AudioSupport":1,"buffer":undefined}],6:[function(require,module,exports){
+},{"../audio/AudioSupport":1,"buffer":"buffer"}],7:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const jibo = require("jibo");
@@ -1541,7 +1588,7 @@ class JukeboxMenus {
 }
 exports.default = JukeboxMenus;
 
-},{"jibo":undefined}],7:[function(require,module,exports){
+},{"jibo":"jibo"}],8:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 const AudioSupport_1 = require("../audio/AudioSupport");
@@ -2385,13 +2432,10 @@ class PlayerOverlay {
 }
 exports.default = PlayerOverlay;
 
-},{"../audio/AudioSupport":1,"../lyrics/LyricsService":3}],8:[function(require,module,exports){
+},{"../audio/AudioSupport":1,"../lyrics/LyricsService":3}],9:[function(require,module,exports){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 class StatusOverlay {
-    static show(message) {
-        return new StatusOverlay(message || 'Loading Jukebox...');
-    }
     constructor(message) {
         this.root = document.createElement('div');
         this.root.id = 'jukebox-status';
@@ -2449,6 +2493,9 @@ class StatusOverlay {
         this.root.appendChild(this.detailEl);
         this.mount();
     }
+    static show(message) {
+        return new StatusOverlay(message || 'Loading Jukebox...');
+    }
     setLoading(message) {
         this.titleEl.textContent = 'Jukebox';
         this.titleEl.style.color = '#f2f4f7';
@@ -2502,7 +2549,668 @@ class StatusOverlay {
 }
 exports.default = StatusOverlay;
 
-},{}]},{},[2])(2)
+},{}],10:[function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.SCRIPT = exports.PAGE = void 0;
+exports.PAGE = `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jibo Jukebox</title>
+<style>
+  :root { color-scheme: dark; font: 16px system-ui, sans-serif; background: #17131e; color: #f6f0ff; }
+  body { margin: 0 auto; max-width: 52rem; padding: 2rem 1rem; }
+  h1 { margin: 0 0 .5rem; } p { line-height: 1.5; }
+  form, .album { border: 1px solid #544766; background: #21182e; border-radius: .75rem; padding: 1rem; margin: 1rem 0; }
+  label { display: inline-block; margin-bottom: .3rem; }
+  input, button { font: inherit; padding: .45rem .65rem; border: 1px solid #857399; border-radius: .35rem; }
+  input { box-sizing: border-box; max-width: 100%; background: #17131e; }
+  button { background: #4a3069; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: wait; }
+  .row, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .row { justify-content: space-between; }
+  .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+  h2 { font-size: 1.2rem; margin: 0; }
+  ul { padding: 0; list-style: none; }
+  li { border-top: 1px solid #544766; padding: .55rem 0; }
+  #status { min-height: 1.5em; }
+  .error { color: #ffb4bc; }
+</style>
+<main>
+  <h1>Jibo Jukebox</h1>
+  <p>Manage the music library while Jukebox is open on Jibo. Reopen the skill to refresh the robot’s menus.</p>
+  <form id="create">
+    <label for="album">New album</label>
+    <div class="actions">
+      <input id="album" required placeholder="Album or Artist/Album">
+      <button>Add album</button>
+    </div>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+  <section id="library" aria-label="Albums"></section>
+</main>
+<script src="/app.js" defer></script>
+</html>`;
+exports.SCRIPT = `'use strict';
+const library = document.getElementById('library');
+const statusLine = document.getElementById('status');
+const albumInput = document.getElementById('album');
+let busy = false;
+
+function element(tag, content, className) {
+  const item = document.createElement(tag);
+  if (content) item.textContent = content;
+  if (className) item.className = className;
+  return item;
+}
+
+function button(label, handler) {
+  const item = element('button', label);
+  item.type = 'button';
+  item.addEventListener('click', handler);
+  return item;
+}
+
+async function request(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+function status(message, isError) {
+  statusLine.textContent = message;
+  statusLine.className = isError ? 'error' : '';
+}
+
+async function run(operation, pending, success) {
+  if (busy) return;
+  busy = true;
+  const controls = Array.from(document.querySelectorAll('button, input'));
+  controls.forEach(item => { item.disabled = true; });
+  status(pending);
+  try {
+    render(await operation());
+    status(success);
+  } catch (error) {
+    status(error.message, true);
+  } finally {
+    controls.forEach(item => { item.disabled = false; });
+    busy = false;
+  }
+}
+
+function command(data, success) {
+  return run(() => request('/command', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Jukebox-Request': '1' },
+    body: JSON.stringify(data)
+  }), 'Saving…', success);
+}
+
+function upload(album, file) {
+  return request('/upload', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-Jukebox-Request': '1',
+      'X-Jukebox-Album': encodeURIComponent(album),
+      'X-Jukebox-Filename': encodeURIComponent(file.name)
+    },
+    body: file
+  });
+}
+
+function albumCard(album) {
+  const card = element('article', '', 'album');
+  const heading = element('div', '', 'row');
+  heading.appendChild(element('h2', album.id));
+  const albumActions = element('div', '', 'actions');
+  albumActions.appendChild(button('Rename album', () => {
+    const oldName = album.id.split('/').pop();
+    const name = prompt('Album name', oldName);
+    if (name && name !== oldName) command({ action: 'renameAlbum', album: album.id, name }, 'Album renamed.');
+  }));
+  albumActions.appendChild(button('Delete album', () => {
+    if (confirm('Delete “' + album.id + '” and all its songs and cover art?')) {
+      command({ action: 'deleteAlbum', album: album.id }, 'Album deleted.');
+    }
+  }));
+  heading.appendChild(albumActions);
+  card.appendChild(heading);
+
+  if (album.songs.length === 0) card.appendChild(element('p', 'No songs yet.'));
+  const songs = element('ul');
+  album.songs.forEach(song => {
+    const row = element('li', '', 'row');
+    row.appendChild(element('span', song));
+    const actions = element('div', '', 'actions');
+    actions.appendChild(button('Rename song', () => {
+      const name = prompt('Song filename (keep its extension)', song);
+      if (name && name !== song) command({ action: 'renameSong', album: album.id, song, name }, 'Song renamed.');
+    }));
+    actions.appendChild(button('Delete song', () => {
+      if (confirm('Delete “' + song + '”?')) {
+        command({ action: 'deleteSong', album: album.id, song }, 'Song deleted.');
+      }
+    }));
+    row.appendChild(actions);
+    songs.appendChild(row);
+  });
+  card.appendChild(songs);
+
+  const uploadRow = element('div', '', 'actions');
+  const picker = element('input');
+  picker.type = 'file';
+  picker.accept = '.mp3,.opus,.ogg,.oga';
+  picker.setAttribute('aria-label', 'Audio file for ' + album.id);
+  uploadRow.appendChild(picker);
+  uploadRow.appendChild(button('Upload song', () => {
+    const file = picker.files[0];
+    if (!file) {
+      status('Choose an audio file first.', true);
+      return;
+    }
+    run(() => upload(album.id, file), 'Uploading ' + file.name + '…', 'Song uploaded.');
+  }));
+  card.appendChild(uploadRow);
+  return card;
+}
+
+function render(albums) {
+  library.textContent = '';
+  if (albums.length === 0) library.appendChild(element('p', 'Add an album to upload its first song.'));
+  albums.forEach(album => library.appendChild(albumCard(album)));
+}
+
+document.getElementById('create').addEventListener('submit', event => {
+  event.preventDefault();
+  const album = albumInput.value;
+  command({ action: 'createAlbum', album }, 'Album added.');
+});
+
+run(() => request('/library'), 'Loading library…', '');
+`;
+
+},{}],11:[function(require,module,exports){
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const MusicFormats_1 = require("../models/MusicFormats");
+const LibraryPage_1 = require("./LibraryPage");
+const PORT = 4827;
+const MAX_UPLOAD = 64 * 1024 * 1024;
+const MAX_COMMAND = 4096;
+function fail(status, message) {
+    const error = new Error(message);
+    error.status = status;
+    throw error;
+}
+function segment(value) {
+    if (typeof value !== 'string' || !value.trim() || value.charAt(0) === '.' ||
+        /[\/\\\x00-\x1f\x7f]/.test(value)) {
+        fail(400, 'Use a name without slashes, leading dots, or control characters.');
+    }
+    return value;
+}
+function audioName(value) {
+    const name = segment(value);
+    if (!MusicFormats_1.AUDIO_EXT.test(name)) {
+        fail(400, 'Choose an MP3, Opus, OGG, or OGA file.');
+    }
+    return name;
+}
+function privateAddress(address) {
+    const parts = String(address).split('.').map(Number);
+    return parts.length === 4 && (parts[0] === 127 || parts[0] === 10 ||
+        (parts[0] === 192 && parts[1] === 168) ||
+        (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31));
+}
+class LibraryServer {
+    constructor(req, directory) {
+        this.sockets = [];
+        this.uploadInProgress = false;
+        this.fs = req('fs');
+        this.Buffer = req('buffer').Buffer;
+        this.path = req('path');
+        if (!this.fs.lstatSync(directory).isDirectory()) {
+            throw new Error('Music directory must be a real directory.');
+        }
+        this.root = this.fs.realpathSync(directory);
+        this.isRobotLibrary = directory === MusicFormats_1.ROBOT_MUSIC_DIR;
+        this.server = req('http').createServer((request, response) => this.handle(request, response));
+        this.server.maxConnections = 16;
+        this.server.setTimeout(15000, socket => socket.destroy());
+        this.server.on('connection', socket => {
+            if (!privateAddress(socket.remoteAddress) || !privateAddress(socket.localAddress)) {
+                socket.destroy();
+                return;
+            }
+            this.sockets.push(socket);
+            socket.once('close', () => {
+                this.sockets = this.sockets.filter(item => item !== socket);
+            });
+        });
+        this.server.on('error', error => console.warn('[jukebox] web manager:', error.message));
+        this.server.listen(PORT, '0.0.0.0');
+    }
+    close() {
+        this.server.close(() => { });
+        this.sockets.forEach(socket => socket.destroy());
+    }
+    stat(file) {
+        try {
+            return this.fs.lstatSync(file);
+        }
+        catch (error) {
+            if (error.code !== 'ENOENT') {
+                throw error;
+            }
+            return null;
+        }
+    }
+    available(file) {
+        if (this.stat(file)) {
+            fail(409, 'That name is already in use.');
+        }
+    }
+    requireDirectory(directory) {
+        const stat = this.stat(directory);
+        if (!stat || !stat.isDirectory()) {
+            fail(404, 'Album directory was not found.');
+        }
+        return directory;
+    }
+    albumParts(id) {
+        if (typeof id !== 'string') {
+            fail(400, 'Choose an album.');
+        }
+        const parts = id.split('/');
+        if (parts.length > 2) {
+            fail(400, 'Use Album or Artist/Album.');
+        }
+        return parts.map(segment);
+    }
+    albumPath(id) {
+        const parts = this.albumParts(id);
+        let directory = this.root;
+        for (const part of parts) {
+            directory = this.requireDirectory(this.path.join(directory, part));
+        }
+        return directory;
+    }
+    createAlbum(id) {
+        const parts = this.albumParts(id);
+        const name = parts.pop();
+        let parent = this.root;
+        let madeArtist = false;
+        if (parts.length) {
+            parent = this.path.join(parent, parts[0]);
+            if (this.stat(parent)) {
+                this.requireDirectory(parent);
+            }
+            else {
+                this.fs.mkdirSync(parent);
+                madeArtist = true;
+            }
+        }
+        try {
+            const target = this.path.join(parent, name);
+            this.available(target);
+            this.fs.mkdirSync(target);
+        }
+        catch (error) {
+            if (madeArtist) {
+                this.fs.rmdirSync(parent);
+            }
+            throw error;
+        }
+    }
+    names(directory) {
+        return this.fs.readdirSync(directory).filter(name => name.trim() && !/^[.]|[\\\x00-\x1f\x7f]/.test(name)).sort((a, b) => a.localeCompare(b));
+    }
+    songs(directory, names) {
+        return names.filter(name => {
+            const stat = MusicFormats_1.AUDIO_EXT.test(name) && this.stat(this.path.join(directory, name));
+            return stat && stat.isFile();
+        });
+    }
+    catalog() {
+        const albums = [];
+        for (const name of this.names(this.root)) {
+            const directory = this.path.join(this.root, name);
+            const stat = this.stat(directory);
+            if (!stat || !stat.isDirectory()) {
+                continue;
+            }
+            const entries = this.names(directory);
+            const songs = this.songs(directory, entries);
+            let nested = false;
+            for (const child of entries) {
+                const album = this.path.join(directory, child);
+                const childStat = this.stat(album);
+                if (childStat && childStat.isDirectory()) {
+                    nested = true;
+                    albums.push({ id: name + '/' + child, songs: this.songs(album, this.names(album)) });
+                }
+            }
+            if (!nested || songs.length) {
+                albums.push({ id: name, songs });
+            }
+        }
+        return albums.sort((a, b) => a.id.localeCompare(b.id));
+    }
+    command(data) {
+        if (!data || typeof data !== 'object') {
+            fail(400, 'Invalid library command.');
+        }
+        if (this.uploadInProgress) {
+            fail(409, 'Wait for the upload to finish.');
+        }
+        if (data.action === 'createAlbum') {
+            this.createAlbum(data.album);
+            return;
+        }
+        const album = this.albumPath(data.album);
+        if (data.action === 'renameAlbum') {
+            if (this.fs.readdirSync(album).some(name => {
+                const item = this.stat(this.path.join(album, name));
+                return item && item.isDirectory();
+            })) {
+                fail(409, 'Rename the nested albums first or move them on Jibo.');
+            }
+            const target = this.path.join(this.path.dirname(album), segment(data.name));
+            this.available(target);
+            this.fs.renameSync(album, target);
+            return;
+        }
+        if (data.action === 'deleteAlbum') {
+            this.deleteAlbum(album);
+            return;
+        }
+        const song = this.path.join(album, audioName(data.song));
+        const stat = this.stat(song);
+        if (!stat || !stat.isFile()) {
+            fail(404, 'Song was not found.');
+        }
+        if (data.action === 'deleteSong') {
+            this.keepEmptyLibrary();
+            this.fs.unlinkSync(song);
+        }
+        else if (data.action === 'renameSong') {
+            const name = audioName(data.name);
+            if (this.path.extname(song).toLowerCase() !== this.path.extname(name).toLowerCase()) {
+                fail(400, 'Keep the original file extension.');
+            }
+            const target = this.path.join(album, name);
+            this.available(target);
+            this.fs.renameSync(song, target);
+        }
+        else {
+            fail(400, 'Unknown library command.');
+        }
+    }
+    deleteAlbum(album) {
+        const names = this.fs.readdirSync(album);
+        for (const name of names) {
+            const stat = this.stat(this.path.join(album, name));
+            if (!stat || !stat.isFile() ||
+                (!MusicFormats_1.AUDIO_EXT.test(name) && MusicFormats_1.COVER_NAMES.indexOf(name.toLowerCase()) === -1)) {
+                fail(409, 'This folder contains other files or albums. Remove them on Jibo first.');
+            }
+        }
+        this.keepEmptyLibrary();
+        const trash = this.fs.mkdtempSync(this.path.join(this.root, '.jukebox-delete-'));
+        const moved = this.path.join(trash, 'album');
+        try {
+            this.fs.renameSync(album, moved);
+        }
+        catch (error) {
+            this.fs.rmdirSync(trash);
+            throw error;
+        }
+        try {
+            names.forEach(name => this.fs.unlinkSync(this.path.join(moved, name)));
+            this.fs.rmdirSync(moved);
+            this.fs.rmdirSync(trash);
+        }
+        catch (error) {
+            console.warn('[jukebox] could not clean up deleted album:', trash, error.message);
+        }
+    }
+    keepEmptyLibrary() {
+        if (!this.isRobotLibrary) {
+            return;
+        }
+        try {
+            this.fs.writeFileSync(this.path.join(this.root, MusicFormats_1.WEB_MANAGED_MARKER), '', { flag: 'wx' });
+        }
+        catch (error) {
+            if (error.code !== 'EEXIST') {
+                throw error;
+            }
+        }
+    }
+    send(response, status, type, body) {
+        if (response.finished || response.destroyed) {
+            return;
+        }
+        response.writeHead(status, {
+            'Content-Type': type + '; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'",
+            'X-Content-Type-Options': 'nosniff',
+            'X-Frame-Options': 'DENY',
+            'Referrer-Policy': 'no-referrer',
+            'Connection': 'close'
+        });
+        response.end(body);
+    }
+    json(response, status, body) {
+        this.send(response, status, 'application/json', JSON.stringify(body));
+    }
+    error(response, error) {
+        if (!error.status) {
+            console.warn('[jukebox] web manager:', error.message);
+        }
+        const diskFull = error.code === 'ENOSPC';
+        const longName = error.code === 'ENAMETOOLONG';
+        this.json(response, error.status || (diskFull ? 507 : longName ? 400 : 500), {
+            error: error.status ? error.message : diskFull ? 'Jibo is out of disk space.' :
+                longName ? 'The file or folder name is too long.' : 'The library operation failed.'
+        });
+    }
+    handle(request, response) {
+        try {
+            const socket = request.socket;
+            const host = socket.localAddress + ':' + PORT;
+            const origin = 'http://' + host;
+            const isPage = request.method === 'GET' && request.url === '/';
+            if (request.headers.host !== host ||
+                (request.headers.origin && request.headers.origin !== origin) ||
+                (!isPage && request.headers['sec-fetch-site'] && ['same-origin', 'none'].indexOf(request.headers['sec-fetch-site']) === -1)) {
+                fail(403, 'Open the manager using Jibo’s private IPv4 address.');
+            }
+            if (isPage) {
+                this.send(response, 200, 'text/html', LibraryPage_1.PAGE);
+            }
+            else if (request.method === 'GET' && request.url === '/app.js') {
+                this.send(response, 200, 'application/javascript', LibraryPage_1.SCRIPT);
+            }
+            else if (request.method === 'GET' && request.url === '/library') {
+                this.checkRoot();
+                this.json(response, 200, this.catalog());
+            }
+            else if (request.method === 'POST' && request.headers['x-jukebox-request'] === '1') {
+                if (request.url === '/command' && request.headers['content-type'] === 'application/json') {
+                    this.readCommand(request, response);
+                }
+                else if (request.url === '/upload' && request.headers['content-type'] === 'application/octet-stream') {
+                    this.upload(request, response);
+                }
+                else {
+                    fail(404, 'Page was not found.');
+                }
+            }
+            else {
+                fail(404, 'Page was not found.');
+            }
+        }
+        catch (error) {
+            this.error(response, error);
+        }
+    }
+    checkRoot() {
+        this.requireDirectory(this.root);
+        if (this.fs.realpathSync(this.root) !== this.root) {
+            fail(409, 'Music directory changed.');
+        }
+    }
+    length(request, limit) {
+        const header = request.headers['content-length'];
+        const size = Number(header);
+        if (!header || !/^\d+$/.test(header) || !size || request.headers['transfer-encoding']) {
+            fail(411, 'A nonempty body with a content length is required.');
+        }
+        if (size > limit) {
+            fail(413, 'The request exceeds the size limit.');
+        }
+        return size;
+    }
+    readCommand(request, response) {
+        this.length(request, MAX_COMMAND);
+        let body = '';
+        request.on('error', () => response.destroy());
+        request.setEncoding('utf8');
+        request.on('data', chunk => { body += chunk; });
+        request.on('end', () => {
+            try {
+                let data;
+                try {
+                    data = JSON.parse(body);
+                }
+                catch (error) {
+                    fail(400, 'Invalid JSON.');
+                }
+                this.checkRoot();
+                this.command(data);
+                this.json(response, 200, this.catalog());
+            }
+            catch (error) {
+                this.error(response, error);
+            }
+        });
+    }
+    upload(request, response) {
+        const size = this.length(request, MAX_UPLOAD);
+        this.checkRoot();
+        if (this.uploadInProgress) {
+            fail(409, 'Another upload is in progress.');
+        }
+        let id;
+        let name;
+        try {
+            id = decodeURIComponent(request.headers['x-jukebox-album'] || '');
+            name = decodeURIComponent(request.headers['x-jukebox-filename'] || '');
+        }
+        catch (error) {
+            fail(400, 'Invalid upload name.');
+        }
+        const album = this.albumPath(id);
+        const target = this.path.join(album, audioName(name));
+        this.available(target);
+        const temp = this.fs.mkdtempSync(this.path.join(this.root, '.jukebox-upload-'));
+        const file = this.path.join(temp, 'audio');
+        let fd;
+        try {
+            fd = this.fs.openSync(file, 'wx+', 0o644);
+        }
+        catch (error) {
+            this.fs.rmdirSync(temp);
+            throw error;
+        }
+        this.uploadInProgress = true;
+        let received = 0;
+        let active = true;
+        const timer = setTimeout(() => request.socket.destroy(), 180000);
+        const cleanup = () => {
+            if (!active) {
+                return;
+            }
+            active = false;
+            clearTimeout(timer);
+            this.uploadInProgress = false;
+            try {
+                this.fs.closeSync(fd);
+                this.fs.unlinkSync(file);
+                this.fs.rmdirSync(temp);
+            }
+            catch (error) {
+                console.warn('[jukebox] could not clean up upload:', error.message);
+            }
+        };
+        request.on('aborted', cleanup);
+        request.on('error', cleanup);
+        response.on('close', cleanup);
+        request.on('data', chunk => {
+            if (!active) {
+                return;
+            }
+            try {
+                received += chunk.length;
+                if (received > size) {
+                    fail(400, 'Upload length changed.');
+                }
+                let offset = 0;
+                while (offset < chunk.length) {
+                    const written = this.fs.writeSync(fd, chunk, offset, chunk.length - offset, null);
+                    if (!written) {
+                        throw new Error('Could not write upload.');
+                    }
+                    offset += written;
+                }
+            }
+            catch (error) {
+                cleanup();
+                this.error(response, error);
+            }
+        });
+        request.on('end', () => {
+            if (!active) {
+                return;
+            }
+            try {
+                if (received !== size || !this.audioHeader(fd, name)) {
+                    fail(415, 'The file does not look like supported audio.');
+                }
+                this.checkRoot();
+                this.albumPath(id);
+                this.available(target);
+                this.fs.linkSync(file, target);
+                this.json(response, 201, this.catalog());
+            }
+            catch (error) {
+                this.error(response, error);
+            }
+            finally {
+                cleanup();
+            }
+        });
+    }
+    audioHeader(fd, name) {
+        const buffer = this.Buffer.alloc(10);
+        const bytes = this.fs.readSync(fd, buffer, 0, buffer.length, 0);
+        if (/\.mp3$/i.test(name)) {
+            return (bytes === 10 && buffer.toString('ascii', 0, 3) === 'ID3') ||
+                (bytes >= 4 && buffer[0] === 255 && (buffer[1] & 0xe6) === 0xe2 &&
+                    (buffer[2] & 0xf0) !== 0xf0 && (buffer[2] & 0x0c) !== 0x0c);
+        }
+        return bytes === 10 && buffer.toString('ascii', 0, 4) === 'OggS' && buffer[4] === 0;
+    }
+}
+exports.default = LibraryServer;
+
+},{"../models/MusicFormats":4,"./LibraryPage":10}]},{},[2])(2)
 });
 
 //# sourceMappingURL=index.js.map

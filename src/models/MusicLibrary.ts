@@ -1,5 +1,6 @@
 import jibo = require('jibo');
 import { getNodeRequire } from '../audio/AudioSupport';
+import { AUDIO_EXT, COVER_NAMES, ROBOT_MUSIC_DIR, WEB_MANAGED_MARKER } from './MusicFormats';
 
 export interface Track {
   title: string;
@@ -42,11 +43,6 @@ export interface ScanResult {
   /** Extra diagnostic text (paths, exception stacks, etc.). */
   detail: string;
 }
-
-/** Audio extensions the jukebox lists and tries to play. */
-const AUDIO_EXT = /\.(mp3|opus|ogg|oga)$/i;
-/** Cover image names looked for inside each album folder (case-insensitive). */
-const COVER_NAMES = ['cover.png', 'cover.jpg', 'cover.jpeg', 'folder.png', 'folder.jpg'];
 
 /**
  * Discovers albums (folders) under the skill's `music/` directory at runtime.
@@ -124,7 +120,7 @@ export default class MusicLibrary {
 
       const albums: Album[] = [];
       const skipped: string[] = [];
-      const seenIds: { [id: string]: boolean } = {};
+      const seenIds: { [id: string]: boolean } = Object.create(null);
 
       const addAlbum = (album: Album) => {
         if (!album || !album.tracks.length) { return false; }
@@ -139,12 +135,11 @@ export default class MusicLibrary {
       for (let i = 0; i < entries.length; i++) {
         const name = entries[i];
         if (name.charAt(0) === '.') { continue; }
-        if (name === 'README.md') { continue; }
         const albumPath = path.join(dir, name);
         let stat: any;
-        try { stat = fs.statSync(albumPath); } catch (e) { continue; }
+        try { stat = fs.lstatSync(albumPath); } catch (e) { continue; }
         if (!stat || !stat.isDirectory()) {
-          skipped.push(name + ' (not a folder — albums must be folders)');
+          if (name !== 'README.md') { skipped.push(name + ' (not a folder — albums must be folders)'); }
           continue;
         }
 
@@ -158,7 +153,7 @@ export default class MusicLibrary {
             fs,
             path
           );
-          if (addAlbum(album)) { continue; }
+          const found = addAlbum(album);
 
           // One nesting level: music/Artist/Album/*.opus
           const kids: string[] = fs.readdirSync(albumPath);
@@ -168,7 +163,7 @@ export default class MusicLibrary {
             if (kid.charAt(0) === '.') { continue; }
             const kidPath = path.join(albumPath, kid);
             let kidStat: any;
-            try { kidStat = fs.statSync(kidPath); } catch (e) { continue; }
+            try { kidStat = fs.lstatSync(kidPath); } catch (e) { continue; }
             if (!kidStat || !kidStat.isDirectory()) { continue; }
             const nestedId = name + '/' + kid;
             const nested = MusicLibrary.scanAlbum(
@@ -183,7 +178,7 @@ export default class MusicLibrary {
             if (addAlbum(nested)) { nestedFound++; }
           }
 
-          if (!nestedFound) {
+          if (!found && !nestedFound) {
             const sample = kids.filter((f: string) => f.charAt(0) !== '.').slice(0, 8);
             skipped.push(
               name + ' (no .mp3/.opus/.ogg inside' +
@@ -248,7 +243,10 @@ export default class MusicLibrary {
     const tracks: Track[] = [];
     let coverFile: string = null;
 
-    const lowerFiles = files.map((f: string) => ({ raw: f, lower: f.toLowerCase() }));
+    const regularFiles = files.filter((file: string) => {
+      try { return fs.lstatSync(path.join(albumPath, file)).isFile(); } catch (err) { return false; }
+    });
+    const lowerFiles = regularFiles.map((f: string) => ({ raw: f, lower: f.toLowerCase() }));
 
     for (let c = 0; c < COVER_NAMES.length && !coverFile; c++) {
       const want = COVER_NAMES[c];
@@ -260,7 +258,7 @@ export default class MusicLibrary {
       }
     }
 
-    const audioFiles = files
+    const audioFiles = regularFiles
       .filter((name: string) => AUDIO_EXT.test(name))
       .sort((a: string, b: string) => a.toLowerCase().localeCompare(b.toLowerCase()));
 
@@ -313,7 +311,7 @@ export default class MusicLibrary {
     const fs = nodeRequire('fs');
     const path = nodeRequire('path');
 
-    const CANONICAL = '/opt/jibo/Knowledge/jukebox/music';
+    const CANONICAL = ROBOT_MUSIC_DIR;
     const ROBOT_SKILLS = '/opt/jibo/Jibo/Skills';
     const onRobot = (() => {
       try {
@@ -344,6 +342,7 @@ export default class MusicLibrary {
     } catch (e) { /* no-op */ }
 
     if (onRobot) {
+      if (fs.existsSync(path.join(CANONICAL, WEB_MANAGED_MARKER))) { return CANONICAL; }
       MusicLibrary.migrateMusicToKnowledge(fs, path, CANONICAL, candidates);
     }
 
@@ -418,16 +417,17 @@ export default class MusicLibrary {
 
   protected static copyDirRecursive (fs: any, path: any, src: string, dest: string): void {
     MusicLibrary.ensureDir(fs, path, dest);
+    if (!fs.lstatSync(dest).isDirectory()) { throw new Error('Invalid migration destination'); }
     const entries: string[] = fs.readdirSync(src);
     for (let i = 0; i < entries.length; i++) {
       const name = entries[i];
       const from = path.join(src, name);
       const to = path.join(dest, name);
-      const st = fs.statSync(from);
+      const st = fs.lstatSync(from);
       if (st.isDirectory()) {
         MusicLibrary.copyDirRecursive(fs, path, from, to);
-      } else {
-        fs.writeFileSync(to, fs.readFileSync(from));
+      } else if (st.isFile()) {
+        fs.writeFileSync(to, fs.readFileSync(from), { flag: 'wx' });
       }
     }
   }
@@ -436,7 +436,7 @@ export default class MusicLibrary {
   protected static dirHasAlbums (fs: any, path: any, dir: string): boolean {
     if (!dir) { return false; }
     try {
-      if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) { return false; }
+      if (!fs.existsSync(dir) || !fs.lstatSync(dir).isDirectory()) { return false; }
     } catch (e) {
       return false;
     }
@@ -446,30 +446,27 @@ export default class MusicLibrary {
     } catch (e) {
       return false;
     }
-    const audioRe = /\.(mp3|opus|ogg|oga)$/i;
+
     for (let i = 0; i < entries.length; i++) {
       const name = entries[i];
-      if (!name || name.charAt(0) === '.' || name === 'README.md') { continue; }
+      if (!name || name.charAt(0) === '.') { continue; }
       const full = path.join(dir, name);
       let st: any;
-      try { st = fs.statSync(full); } catch (e) { continue; }
-      if (st.isFile()) {
-        if (audioRe.test(name)) { return true; }
-        continue;
-      }
+      try { st = fs.lstatSync(full); } catch (e) { continue; }
       if (!st.isDirectory()) { continue; }
       let kids: string[];
       try { kids = fs.readdirSync(full); } catch (e) { continue; }
       for (let k = 0; k < kids.length; k++) {
         const kid = kids[k];
         if (!kid || kid.charAt(0) === '.') { continue; }
-        if (audioRe.test(kid)) { return true; }
         const nested = path.join(full, kid);
         try {
-          if (!fs.statSync(nested).isDirectory()) { continue; }
+          const stat = fs.lstatSync(nested);
+          if (stat.isFile() && AUDIO_EXT.test(kid)) { return true; }
+          if (!stat.isDirectory()) { continue; }
           const grand: string[] = fs.readdirSync(nested);
           for (let g = 0; g < grand.length; g++) {
-            if (audioRe.test(grand[g])) { return true; }
+            if (AUDIO_EXT.test(grand[g]) && fs.lstatSync(path.join(nested, grand[g])).isFile()) { return true; }
           }
         } catch (e) { /* try next */ }
       }
