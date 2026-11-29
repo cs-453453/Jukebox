@@ -166,9 +166,12 @@ module.exports = async function (entry) {
     child.send('open');
     const reopened = await message(child);
     await readyPage();
-    assert.deepStrictEqual(reopened.albums, [renamed]);
-    assert.deepStrictEqual(reopened.icons, ['jibo://resources/actionIcons/play.png']);
-    assert.match(reopened.covers[0], /\/Artist\/New\/cover\.jpg$/);
+    assert.deepStrictEqual(reopened.albums, ['Artist — New']);
+    assert.match(reopened.thumbnail.src, /\/Artist\/New\/cover\.jpg$/);
+    assert.strictEqual(reopened.thumbnail.width, 144);
+    assert.strictEqual(reopened.thumbnail.height, 144);
+    child.send('selectAlbum');
+    assert.strictEqual((await message(child)).trackMenu, 'jukeboxTracks');
     assert.strictEqual((await command('deleteSong', 'Artist/New', { song: 'Renamed.mp3' })).status, 200);
     assert.strictEqual((await command('deleteAlbum', 'Artist/New')).status, 200);
     assert.strictEqual(fs.existsSync(path.join(root, 'Artist/New')), false);

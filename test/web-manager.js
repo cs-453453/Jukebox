@@ -13,12 +13,7 @@ if (process.argv[2] === 'serve') {
       if (done) { done(); }
       if (ready) {
         ready(change.addView);
-        const items = change.addView.config.viewConfig.list;
-        process.send({
-          albums: items.map(item => item.action.data.albumId),
-          icons: items.map(item => item.iconSrc),
-          covers: skill.albums.map(album => album.coverUrl)
-        });
+        process.send({ trackMenu: change.addView.config.viewConfig.id });
       }
     }
   };
@@ -27,14 +22,33 @@ if (process.argv[2] === 'serve') {
     if (name === '@be/be-framework') { return { BeSkill: class {} }; }
     return load.apply(this, arguments);
   };
-  const element = () => ({
-    style: {},
-    addEventListener () {},
-    appendChild () {},
+  const element = tag => ({
+    tag, style: {}, children: [], parentNode: null,
+    addEventListener (event, action) { this[event] = action; },
+    set textContent (text) { this.text = text; this.children = []; },
+    appendChild (child) {
+      child.parentNode = this;
+      this.children.push(child);
+      if (child.id === 'jukebox-albums') {
+        albumMenu = child;
+        const tiles = child.children[1].children;
+        const image = tiles.length && tiles[0].children[0].children[1];
+        process.send({
+          albums: tiles.map(tile => tile.children[1].text),
+          thumbnail: image && { src: image.src, width: image.width, height: image.height }
+        });
+      }
+    },
+    removeChild (child) {
+      this.children = this.children.filter(item => item !== child);
+      child.parentNode = null;
+    },
     setAttribute () {},
     querySelector () { return null; }
   });
-  global.document = { createElement: element, createElementNS: element, getElementById: element, body: element() };
+  let albumMenu;
+  const face = element('face');
+  global.document = { createElement: element, createElementNS: element, getElementById: () => face, body: face };
   global.Audio = function () { this.addEventListener = () => {}; };
 
   global.window = { require };
@@ -42,6 +56,7 @@ if (process.argv[2] === 'serve') {
   const skill = new Skill();
   process.on('message', command => {
     if (command === 'open') { skill.open(); }
+    if (command === 'selectAlbum') { albumMenu.children[1].children[0].click(); }
     if (command === 'close') { skill.close(() => process.send({ closed: true })); }
   });
   process.send({ node: process.version });
