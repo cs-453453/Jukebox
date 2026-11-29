@@ -3,6 +3,8 @@
 import { BeSkill } from '@be/be-framework';
 import jibo = require('jibo');
 
+import { getNodeRequire } from './audio/AudioSupport';
+import LibraryServer from './web/LibraryServer';
 import MusicLibrary, { Album } from './models/MusicLibrary';
 import CoverThumbs from './views/CoverThumbs';
 import JukeboxMenus from './views/JukeboxMenus';
@@ -18,6 +20,8 @@ type Screen = 'loading' | 'albums' | 'tracks' | 'player';
  */
 class JukeboxSkill extends BeSkill {
 
+  private libraryServer: LibraryServer = null;
+  private openGeneration = 0;
   private albums: Album[] = [];
   private currentAlbum: Album = null;
   private menus: JukeboxMenus = null;
@@ -44,6 +48,7 @@ class JukeboxSkill extends BeSkill {
   }
 
   public open (result?: any): void {
+    const generation = ++this.openGeneration;
     this.exiting = false;
     this.screen = 'loading';
     this.subscribeSwipeDown();
@@ -68,7 +73,7 @@ class JukeboxSkill extends BeSkill {
 
     setTimeout(() => {
       try {
-        self.finishOpen();
+        if (generation === self.openGeneration) { self.finishOpen(generation); }
       } finally {
         finished = true;
         clearTimeout(watchdog);
@@ -76,7 +81,7 @@ class JukeboxSkill extends BeSkill {
     }, 50);
   }
 
-  private finishOpen (): void {
+  private finishOpen (generation: number): void {
     try {
       if (this.status) {
         this.status.setLoading('Loading Jukebox...\nScanning music folder...');
@@ -84,6 +89,15 @@ class JukeboxSkill extends BeSkill {
 
       const scan = MusicLibrary.scan(this.assetPack);
       console.log('[jukebox] scan result:\n' + (scan.detail || '(no detail)'));
+
+      if (scan.dir && !this.libraryServer) {
+        try {
+          const req = getNodeRequire();
+          if (req) { this.libraryServer = new LibraryServer(req, scan.dir); }
+        } catch (err) {
+          console.warn('[jukebox] could not start web manager:', err);
+        }
+      }
 
       if (scan.error) {
         if (this.status) {
@@ -104,6 +118,7 @@ class JukeboxSkill extends BeSkill {
 
       const self = this;
       CoverThumbs.prepare(this.albums).then(() => {
+        if (generation !== self.openGeneration) { return; }
         if (self.status) {
           self.status.setLoading(
             self.albums.length
@@ -112,6 +127,7 @@ class JukeboxSkill extends BeSkill {
           );
         }
         setTimeout(() => {
+          if (generation !== self.openGeneration) { return; }
           try {
             self.menus = new JukeboxMenus();
             self.player = new PlayerOverlay();
@@ -142,6 +158,7 @@ class JukeboxSkill extends BeSkill {
       }).catch((err) => {
         console.warn('[jukebox] cover thumbs failed, opening with full covers', err);
         setTimeout(() => {
+          if (generation !== self.openGeneration) { return; }
           try {
             self.menus = new JukeboxMenus();
             self.player = new PlayerOverlay();
@@ -243,6 +260,11 @@ class JukeboxSkill extends BeSkill {
   }
 
   public close (done: () => void): void {
+    this.openGeneration++;
+    if (this.libraryServer) {
+      this.libraryServer.close();
+      this.libraryServer = null;
+    }
     this.unsubscribeSwipeDown();
     if (this.player) {
       try { this.player.cleanup(); } catch (e) { /* no-op */ }
