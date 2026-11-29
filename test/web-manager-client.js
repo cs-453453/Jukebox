@@ -15,6 +15,9 @@ module.exports = async function (entry) {
   fs.symlinkSync(outside, path.join(root, 'Outside'));
   const mp3 = fs.readFileSync(path.join(__dirname, '../music/MIDI-96/PASSPORT/PASSPORT.mp3'));
 
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jH0kAAAAASUVORK5CYII=', 'base64');
+  const jpeg = fs.readFileSync(path.join(__dirname, '../music/MIDI-96/PASSPORT/cover.jpg'));
+
   const host = process.env.JUKEBOX_TEST_HOST || '127.0.0.1';
   const port = 4827;
   const message = child => new Promise((resolve, reject) => {
@@ -65,6 +68,10 @@ module.exports = async function (entry) {
     'X-Jukebox-Filename': encodeURIComponent(name)
   });
   const upload = (name, data, id) => request('/upload', {
+    method: 'POST', headers: uploadHeaders(name, data.length, id), body: data
+  });
+
+  const cover = (name, data, id) => request('/cover', {
     method: 'POST', headers: uploadHeaders(name, data.length, id), body: data
   });
 
@@ -123,13 +130,32 @@ module.exports = async function (entry) {
     assert.strictEqual((await command('renameAlbum', album, { name: 'New' })).status, 200);
     assert.deepStrictEqual(JSON.parse((await request('/library')).text), [{ id: 'Artist/New', songs: ['Renamed.mp3'] }]);
 
+    const renamed = 'Artist/New';
+    const coverPath = name => path.join(root, renamed, name);
+    assert.strictEqual((await cover('art.png', png, 'Outside')).status, 404);
+    assert.strictEqual((await cover('../art.png', png, renamed)).status, 400);
+    assert.strictEqual((await cover('art.svg', png, renamed)).status, 400);
+    assert.strictEqual((await request('/cover', { method: 'POST', headers: uploadHeaders('art.png', 8388609, renamed) })).status, 413);
+    assert.strictEqual((await cover('art.PNG', png, renamed)).status, 201);
+    assert.deepStrictEqual(fs.readFileSync(coverPath('cover.png')), png);
+    assert.strictEqual((await cover('fake.jpeg', png, renamed)).status, 415);
+    assert.deepStrictEqual(fs.readFileSync(coverPath('cover.png')), png);
+    fs.symlinkSync(path.join(outside, 'outside.mp3'), coverPath('cover.jpg'));
+    assert.strictEqual((await cover('art.jpeg', jpeg, renamed)).status, 409);
+    assert.deepStrictEqual(fs.readFileSync(coverPath('cover.png')), png);
+    fs.unlinkSync(coverPath('cover.jpg'));
+    assert.strictEqual((await cover('art.jpeg', jpeg, renamed)).status, 201);
+    assert.strictEqual(fs.existsSync(coverPath('cover.png')), false);
+    assert.deepStrictEqual(fs.readFileSync(coverPath('cover.jpg')), jpeg);
+
     child.send('close');
     assert.strictEqual((await message(child)).closed, true);
     await assert.rejects(request('/'), { code: 'ECONNREFUSED' });
     child.send('open');
-    assert.deepStrictEqual((await message(child)).albums, ['Artist/New']);
+    const reopened = await message(child);
+    assert.deepStrictEqual(reopened.albums, [renamed]);
+    assert.match(reopened.icons[0], /\/Artist\/New\/cover\.jpg$/);
     assert.strictEqual((await command('deleteSong', 'Artist/New', { song: 'Renamed.mp3' })).status, 200);
-    fs.writeFileSync(path.join(root, 'Artist/New', 'cover.jpg'), 'cover');
     assert.strictEqual((await command('deleteAlbum', 'Artist/New')).status, 200);
     assert.strictEqual(fs.existsSync(path.join(root, 'Artist/New')), false);
     assert.strictEqual(fs.readFileSync(path.join(outside, 'outside.mp3'), 'utf8'), 'untouched');

@@ -18,6 +18,7 @@ export const PAGE = `<!doctype html>
   .row > :first-child { min-width: 0; overflow-wrap: anywhere; }
   h2 { font-size: 1.2rem; margin: 0; }
   ul { padding: 0; list-style: none; }
+  .album > .actions { margin-top: .75rem; }
   li { border-top: 1px solid #544766; padding: .55rem 0; }
   #status { min-height: 1.5em; }
   .error { color: #ffb4bc; }
@@ -95,8 +96,8 @@ function command(data, success) {
   }), 'Saving…', success);
 }
 
-function upload(album, file) {
-  return request('/upload', {
+function upload(route, album, file) {
+  return request(route, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/octet-stream',
@@ -146,22 +147,27 @@ function albumCard(album) {
   });
   card.appendChild(songs);
 
-  const uploadRow = element('div', '', 'actions');
+  card.appendChild(uploadControl(album.id, '.mp3,.opus,.ogg,.oga', 'Upload song', '/upload', 'Song uploaded.'));
+  card.appendChild(uploadControl(album.id, '.png,.jpg,.jpeg', 'Upload cover art', '/cover', 'Cover art saved.'));
+  return card;
+}
+
+function uploadControl(album, formats, label, route, success) {
+  const row = element('div', '', 'actions');
   const picker = element('input');
   picker.type = 'file';
-  picker.accept = '.mp3,.opus,.ogg,.oga';
-  picker.setAttribute('aria-label', 'Audio file for ' + album.id);
-  uploadRow.appendChild(picker);
-  uploadRow.appendChild(button('Upload song', () => {
+  picker.accept = formats;
+  picker.setAttribute('aria-label', label + ' for ' + album);
+  row.appendChild(picker);
+  row.appendChild(button(label, () => {
     const file = picker.files[0];
     if (!file) {
-      status('Choose an audio file first.', true);
+      status('Choose a file first.', true);
       return;
     }
-    run(() => upload(album.id, file), 'Uploading ' + file.name + '…', 'Song uploaded.');
+    run(() => upload(route, album, file), 'Uploading ' + file.name + '…', success);
   }));
-  card.appendChild(uploadRow);
-  return card;
+  return row;
 }
 
 function render(albums) {
