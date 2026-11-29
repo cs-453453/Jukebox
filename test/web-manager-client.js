@@ -84,11 +84,23 @@ module.exports = async function (entry) {
     throw Error('Timed out waiting for upload state');
   }
 
+  async function readyPage () {
+    // The native menu can render before Node finishes binding the HTTP socket.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await request('/');
+      } catch (error) {
+        if (error.code !== 'ECONNREFUSED' || attempt === 49) { throw error; }
+        await delay(20);
+      }
+    }
+  }
+
   try {
     const { node } = await message(child);
     child.send('open');
     assert.deepStrictEqual((await message(child)).albums, []);
-    const page = await request('/');
+    const page = await readyPage();
     assert.strictEqual(page.status, 200);
     assert.match(page.text, /Jibo Jukebox/);
     assert.match(page.headers['content-security-policy'], /frame-ancestors 'none'/);
@@ -153,8 +165,10 @@ module.exports = async function (entry) {
     await assert.rejects(request('/'), { code: 'ECONNREFUSED' });
     child.send('open');
     const reopened = await message(child);
+    await readyPage();
     assert.deepStrictEqual(reopened.albums, [renamed]);
-    assert.match(reopened.icons[0], /\/Artist\/New\/cover\.jpg$/);
+    assert.deepStrictEqual(reopened.icons, ['jibo://resources/actionIcons/play.png']);
+    assert.match(reopened.covers[0], /\/Artist\/New\/cover\.jpg$/);
     assert.strictEqual((await command('deleteSong', 'Artist/New', { song: 'Renamed.mp3' })).status, 200);
     assert.strictEqual((await command('deleteAlbum', 'Artist/New')).status, 200);
     assert.strictEqual(fs.existsSync(path.join(root, 'Artist/New')), false);

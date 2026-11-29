@@ -24,8 +24,6 @@ export interface Album {
   coverUrl: string;
   /** Absolute on-disk cover path, or null. */
   coverPath: string;
-  /** 300×300 menu-button icon URL (generated), or null. */
-  iconUrl?: string;
   /**
    * True when the folder has exactly one track whose title matches the album
    * title (a single release).
