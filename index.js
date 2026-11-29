@@ -233,6 +233,9 @@ class JukeboxSkill extends be_framework_1.BeSkill {
             this.player = new PlayerOverlay_1.default();
         }
         this.screen = 'player';
+        if (this.menus) {
+            this.menus.hideAlbums();
+        }
         this.player.play(album, trackIndex);
     }
     findAlbum(id) {
@@ -1092,66 +1095,90 @@ class JukeboxMenus {
     constructor() {
         this.albumView = null;
         this.trackView = null;
-        this.onAlbumPress = null;
         this.onTrackPress = null;
         this.onNowPlaying = null;
     }
-    showAlbums(albums, onPress, done) {
-        this.onAlbumPress = onPress;
-        this.clearListeners(this.albumView);
+    showAlbums(albums, onPress) {
+        this.hideAlbums();
         this.clearListeners(this.trackView);
-        const list = [];
-        for (let i = 0; i < albums.length; i++) {
-            const album = albums[i];
-            list.push({
-                id: 'album_' + i,
-                label: album.title,
-                iconSrc: DEFAULT_ICON,
-                action: {
-                    type: 'event',
-                    data: {
-                        event: 'pressed',
-                        intent: 'album|' + album.id,
-                        albumId: album.id
-                    }
-                }
-            });
+        const root = document.createElement('div');
+        root.id = 'jukebox-albums';
+        root.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;' +
+            'box-sizing:border-box;z-index:80000;background:#1a1227;color:#fff;text-align:center;' +
+            'font:28px sans-serif;padding:45px 24px;';
+        if (!document.getElementById('face')) {
+            root.style.position = 'fixed';
         }
-        const config = {
-            viewConfig: {
-                type: 'MenuView',
-                id: 'jukeboxAlbums',
-                title: albums.length ? 'Albums' : 'No albums found',
-                dynamic: true,
-                ignoreSwipeDown: true,
-                elementsPerPage: 3,
-                listDefault: {
-                    menuButtonType: 'SkillButton',
-                    colors: COLORS
-                },
-                list
-            }
+        const title = document.createElement('h1');
+        title.textContent = albums.length ? 'Albums' : 'No albums found';
+        root.appendChild(title);
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;justify-content:center;align-items:stretch;';
+        root.appendChild(row);
+        let page = 0;
+        const pageSize = 3;
+        const pages = Math.ceil(albums.length / pageSize);
+        const previous = this.albumButton('Previous', () => { page--; render(); });
+        const next = this.albumButton('Next', () => { page++; render(); });
+        if (pages > 1) {
+            root.appendChild(previous);
+            root.appendChild(next);
+        }
+        const render = () => {
+            row.textContent = '';
+            const start = page * pageSize;
+            albums.slice(start, start + pageSize).forEach(album => {
+                const tile = this.albumButton('', () => onPress(album.id));
+                tile.style.cssText += 'width:28%;height:290px;overflow:hidden;';
+                const art = document.createElement('span');
+                art.style.cssText = 'display:block;position:relative;width:144px;height:144px;' +
+                    'overflow:hidden;margin:0 auto 16px;background:#39244e;line-height:144px;';
+                const placeholder = document.createElement('span');
+                placeholder.textContent = '♫';
+                placeholder.setAttribute('aria-hidden', 'true');
+                art.appendChild(placeholder);
+                if (album.coverUrl) {
+                    const image = document.createElement('img');
+                    image.alt = '';
+                    image.width = 144;
+                    image.height = 144;
+                    image.style.cssText = 'position:absolute;top:0;left:0;width:144px;height:144px;' +
+                        'object-fit:cover;pointer-events:none;background:#39244e;';
+                    image.onerror = () => { image.style.display = 'none'; };
+                    image.src = album.coverUrl;
+                    art.appendChild(image);
+                }
+                tile.appendChild(art);
+                const label = document.createElement('span');
+                label.textContent = album.title;
+                label.style.cssText = 'display:block;max-height:3.6em;overflow:hidden;word-wrap:break-word;';
+                tile.appendChild(label);
+                row.appendChild(tile);
+            });
+            previous.disabled = page === 0;
+            next.disabled = page + 1 >= pages;
         };
-        this.replaceWith(config, 'album', (view) => {
-            this.albumView = view;
-            this.trackView = null;
-            const handle = (e) => {
-                if (!this.onAlbumPress) {
-                    return;
-                }
-                const id = JukeboxMenus.albumIdFromEvent(e);
-                if (id) {
-                    this.onAlbumPress(id);
-                }
-            };
-            view.on('pressed', handle);
-            view.on('press', handle);
-            if (done) {
-                done();
-            }
-        });
+        render();
+        (document.getElementById('face') || document.body || document.documentElement).appendChild(root);
+        this.albumView = root;
+    }
+    hideAlbums() {
+        if (this.albumView && this.albumView.parentNode) {
+            this.albumView.parentNode.removeChild(this.albumView);
+        }
+        this.albumView = null;
+    }
+    albumButton(label, onPress) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.style.cssText = 'margin:12px;padding:12px 20px;border:1px solid #9b70c4;border-radius:18px;' +
+            'background:#3b1266;color:#fff;font:inherit;';
+        button.addEventListener('click', onPress);
+        return button;
     }
     showTracks(album, onPress, opts, done) {
+        this.hideAlbums();
         this.onTrackPress = onPress;
         this.onNowPlaying = opts && opts.onNowPlaying ? opts.onNowPlaying : null;
         this.clearListeners(this.trackView);
@@ -1203,7 +1230,7 @@ class JukeboxMenus {
                 list
             }
         };
-        this.replaceWith(config, 'track', (view) => {
+        this.replaceWith(config, (view) => {
             this.trackView = view;
             const handle = (e) => {
                 if (!e) {
@@ -1233,11 +1260,9 @@ class JukeboxMenus {
         });
     }
     cleanup(done) {
-        this.clearListeners(this.albumView);
+        this.hideAlbums();
         this.clearListeners(this.trackView);
-        this.albumView = null;
         this.trackView = null;
-        this.onAlbumPress = null;
         this.onTrackPress = null;
         this.onNowPlaying = null;
         try {
@@ -1253,22 +1278,6 @@ class JukeboxMenus {
                 done();
             }
         }
-    }
-    static albumIdFromEvent(e) {
-        if (!e) {
-            return null;
-        }
-        if (e.albumId != null) {
-            return String(e.albumId);
-        }
-        if (e.data && e.data.albumId != null) {
-            return String(e.data.albumId);
-        }
-        const intent = String(e.intent || (e.data && e.data.intent) || '');
-        if (intent.indexOf('album|') === 0) {
-            return intent.substring('album|'.length) || null;
-        }
-        return null;
     }
     static trackFromEvent(e, fallbackAlbumId) {
         let albumId = e.albumId != null ? String(e.albumId)
@@ -1292,7 +1301,7 @@ class JukeboxMenus {
         }
         return { albumId, trackIndex: idx };
     }
-    replaceWith(config, _kind, onReady) {
+    replaceWith(config, onReady) {
         const open = () => {
             try {
                 const view = jibo.face.views.createView('MenuView', config, true);

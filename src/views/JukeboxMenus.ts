@@ -3,7 +3,7 @@ import { Album } from '../models/MusicLibrary';
 
 /** Main-menu Jukebox tile colors. */
 const COLORS: [string, string] = ['0x8A2BE2', '0x3B1266'];
-// Older Jibo MenuView renderers expect a packaged icon. Local art is shown in PlayerOverlay.
+// Keep local image URLs out of native MenuView.
 const DEFAULT_ICON = 'jibo://resources/actionIcons/play.png';
 
 export type AlbumPressHandler = (albumId: string) => void;
@@ -11,68 +11,100 @@ export type TrackPressHandler = (albumId: string, trackIndex: number) => void;
 export type NowPlayingHandler = () => void;
 
 /**
- * Build and show dynamic native MenuViews for albums / tracks.
- * Object configs (not path strings) so they work when embedded under Be.
+ * Album buttons use bounded DOM images. Track buttons use the native MenuView.
  */
 export default class JukeboxMenus {
 
-  private albumView: any = null;
+  private albumView: HTMLDivElement = null;
   private trackView: any = null;
-  private onAlbumPress: AlbumPressHandler = null;
   private onTrackPress: TrackPressHandler = null;
   private onNowPlaying: NowPlayingHandler = null;
 
-  public showAlbums (albums: Album[], onPress: AlbumPressHandler, done?: () => void): void {
-    this.onAlbumPress = onPress;
-    this.clearListeners(this.albumView);
+  public showAlbums (albums: Album[], onPress: AlbumPressHandler): void {
+    this.hideAlbums();
     this.clearListeners(this.trackView);
-
-    const list: any[] = [];
-    for (let i = 0; i < albums.length; i++) {
-      const album = albums[i];
-      list.push({
-        id: 'album_' + i,
-        label: album.title,
-        iconSrc: DEFAULT_ICON,
-        action: {
-          type: 'event',
-          data: {
-            event: 'pressed',
-            intent: 'album|' + album.id,
-            albumId: album.id
-          }
-        }
-      });
+    const root = document.createElement('div');
+    root.id = 'jukebox-albums';
+    root.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden;' +
+      'box-sizing:border-box;z-index:80000;background:#1a1227;color:#fff;text-align:center;' +
+      'font:28px sans-serif;padding:45px 24px;';
+    if (!document.getElementById('face')) {
+      root.style.position = 'fixed';
     }
 
-    const config = {
-      viewConfig: {
-        type: 'MenuView',
-        id: 'jukeboxAlbums',
-        title: albums.length ? 'Albums' : 'No albums found',
-        dynamic: true,
-        ignoreSwipeDown: true,
-        elementsPerPage: 3,
-        listDefault: {
-          menuButtonType: 'SkillButton',
-          colors: COLORS
-        },
-        list
-      }
+    const title = document.createElement('h1');
+    title.textContent = albums.length ? 'Albums' : 'No albums found';
+    root.appendChild(title);
+
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;justify-content:center;align-items:stretch;';
+    root.appendChild(row);
+
+    let page = 0;
+    const pageSize = 3;
+    const pages = Math.ceil(albums.length / pageSize);
+    const previous = this.albumButton('Previous', () => { page--; render(); });
+    const next = this.albumButton('Next', () => { page++; render(); });
+    if (pages > 1) {
+      root.appendChild(previous);
+      root.appendChild(next);
+    }
+
+    const render = () => {
+      row.textContent = '';
+      const start = page * pageSize;
+      albums.slice(start, start + pageSize).forEach(album => {
+        const tile = this.albumButton('', () => onPress(album.id));
+        tile.style.cssText += 'width:28%;height:290px;overflow:hidden;';
+        const art = document.createElement('span');
+        art.style.cssText = 'display:block;position:relative;width:144px;height:144px;' +
+          'overflow:hidden;margin:0 auto 16px;background:#39244e;line-height:144px;';
+        const placeholder = document.createElement('span');
+        placeholder.textContent = '♫';
+        placeholder.setAttribute('aria-hidden', 'true');
+        art.appendChild(placeholder);
+        if (album.coverUrl) {
+          const image = document.createElement('img');
+          image.alt = '';
+          image.width = 144;
+          image.height = 144;
+          image.style.cssText = 'position:absolute;top:0;left:0;width:144px;height:144px;' +
+            'object-fit:cover;pointer-events:none;background:#39244e;';
+          image.onerror = () => { image.style.display = 'none'; };
+          image.src = album.coverUrl;
+          art.appendChild(image);
+        }
+        tile.appendChild(art);
+        const label = document.createElement('span');
+        label.textContent = album.title;
+        label.style.cssText = 'display:block;max-height:3.6em;overflow:hidden;word-wrap:break-word;';
+        tile.appendChild(label);
+        row.appendChild(tile);
+      });
+      previous.disabled = page === 0;
+      next.disabled = page + 1 >= pages;
     };
 
-    this.replaceWith(config, 'album', (view) => {
-      this.albumView = view;
-      this.trackView = null;
-      const handle = (e: any) => {
-        if (!this.onAlbumPress) { return; }
-        const id = JukeboxMenus.albumIdFromEvent(e);
-        if (id) { this.onAlbumPress(id); }
-      };
-      view.on('pressed', handle);
-      view.on('press', handle);
-      if (done) { done(); }
-    });
+    render();
+    (document.getElementById('face') || document.body || document.documentElement).appendChild(root);
+    this.albumView = root;
+  }
+
+  public hideAlbums (): void {
+    if (this.albumView && this.albumView.parentNode) {
+      this.albumView.parentNode.removeChild(this.albumView);
+    }
+    this.albumView = null;
+  }
+
+  private albumButton (label: string, onPress: () => void): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.style.cssText = 'margin:12px;padding:12px 20px;border:1px solid #9b70c4;border-radius:18px;' +
+      'background:#3b1266;color:#fff;font:inherit;';
+    button.addEventListener('click', onPress);
+    return button;
   }
 
   public showTracks (
@@ -81,6 +113,7 @@ export default class JukeboxMenus {
     opts?: { nowPlaying?: boolean; onNowPlaying?: NowPlayingHandler },
     done?: () => void
   ): void {
+    this.hideAlbums();
     this.onTrackPress = onPress;
     this.onNowPlaying = opts && opts.onNowPlaying ? opts.onNowPlaying : null;
     this.clearListeners(this.trackView);
@@ -136,7 +169,7 @@ export default class JukeboxMenus {
       }
     };
 
-    this.replaceWith(config, 'track', (view) => {
+    this.replaceWith(config, (view) => {
       this.trackView = view;
       const handle = (e: any) => {
         if (!e) { return; }
@@ -157,11 +190,9 @@ export default class JukeboxMenus {
   }
 
   public cleanup (done?: () => void): void {
-    this.clearListeners(this.albumView);
+    this.hideAlbums();
     this.clearListeners(this.trackView);
-    this.albumView = null;
     this.trackView = null;
-    this.onAlbumPress = null;
     this.onTrackPress = null;
     this.onNowPlaying = null;
     try {
@@ -174,17 +205,6 @@ export default class JukeboxMenus {
       console.warn('[jukebox] menu cleanup failed', err);
       if (done) { done(); }
     }
-  }
-
-  private static albumIdFromEvent (e: any): string {
-    if (!e) { return null; }
-    if (e.albumId != null) { return String(e.albumId); }
-    if (e.data && e.data.albumId != null) { return String(e.data.albumId); }
-    const intent = String(e.intent || (e.data && e.data.intent) || '');
-    if (intent.indexOf('album|') === 0) {
-      return intent.substring('album|'.length) || null;
-    }
-    return null;
   }
 
   private static trackFromEvent (
@@ -212,7 +232,7 @@ export default class JukeboxMenus {
     return { albumId, trackIndex: idx };
   }
 
-  private replaceWith (config: any, _kind: 'album' | 'track', onReady: (view: any) => void): void {
+  private replaceWith (config: any, onReady: (view: any) => void): void {
     const open = () => {
       try {
         const view = jibo.face.views.createView('MenuView', config, true);

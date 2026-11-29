@@ -13,8 +13,7 @@ import StatusOverlay from './views/StatusOverlay';
 type Screen = 'loading' | 'albums' | 'tracks' | 'player';
 
 /**
- * Jukebox: native MenuView album/track browser + now-playing chrome.
- * On open it shows a loading screen, scans music/, then a MenuView grid.
+ * Jukebox: album grid, native track browser, and now-playing screen.
  * Swipe-down: player → tracks → albums → exit.
  */
 class JukeboxSkill extends BeSkill {
@@ -191,6 +190,7 @@ class JukeboxSkill extends BeSkill {
       this.player = new PlayerOverlay();
     }
     this.screen = 'player';
+    if (this.menus) { this.menus.hideAlbums(); }
     this.player.play(album, trackIndex);
   }
 
