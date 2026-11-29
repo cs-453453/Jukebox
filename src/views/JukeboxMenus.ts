@@ -4,6 +4,7 @@ import { Album } from '../models/MusicLibrary';
 /** Main-menu Jukebox tile colors. */
 const COLORS: [string, string] = ['0x8A2BE2', '0x3B1266'];
 // Keep local image URLs out of native MenuView.
+const COVER_SIZE = 300;
 const DEFAULT_ICON = 'jibo://resources/actionIcons/play.png';
 
 export type AlbumPressHandler = (albumId: string) => void;
@@ -55,10 +56,10 @@ export default class JukeboxMenus {
       const start = page * pageSize;
       albums.slice(start, start + pageSize).forEach(album => {
         const tile = this.albumButton('', () => onPress(album.id));
-        tile.style.cssText += 'width:28%;height:290px;overflow:hidden;';
+        tile.style.cssText += 'width:28%;height:405px;overflow:hidden;';
         const art = document.createElement('span');
-        art.style.cssText = 'display:block;position:relative;width:144px;height:144px;' +
-          'overflow:hidden;margin:0 auto 16px;background:#39244e;line-height:144px;';
+        art.style.cssText = 'display:block;position:relative;width:' + COVER_SIZE + 'px;height:' + COVER_SIZE + 'px;' +
+          'max-width:100%;overflow:hidden;margin:0 auto 16px;background:#39244e;line-height:' + COVER_SIZE + 'px;';
         const placeholder = document.createElement('span');
         placeholder.textContent = '♫';
         placeholder.setAttribute('aria-hidden', 'true');
@@ -66,10 +67,10 @@ export default class JukeboxMenus {
         if (album.coverUrl) {
           const image = document.createElement('img');
           image.alt = '';
-          image.width = 144;
-          image.height = 144;
-          image.style.cssText = 'position:absolute;top:0;left:0;width:144px;height:144px;' +
-            'object-fit:cover;pointer-events:none;background:#39244e;';
+          image.width = COVER_SIZE;
+          image.height = COVER_SIZE;
+          image.style.cssText = 'position:absolute;top:0;left:0;width:100%;height:100%;' +
+            'object-fit:contain;pointer-events:none;background:#39244e;';
           image.onerror = () => { image.style.display = 'none'; };
           image.src = album.coverUrl;
           art.appendChild(image);
